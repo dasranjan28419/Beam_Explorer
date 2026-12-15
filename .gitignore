@@ -1,0 +1,17 @@
+# Local environments, caches, credentials, and editor files
+.DS_Store
+Thumbs.db
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.vscode/
+.idea/
+.env
+.env.*
+*.pem
+*.key
+# Parent-project comparison tools; not standalone runtime files
+cross_verify.py
+reference_hashes.json

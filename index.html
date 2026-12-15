@@ -1,0 +1,1238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beam Explorer — Browser calculations</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* ======================================================================
+     Design tokens. Every colour has one job:
+       neutral = the interface · teal = navigation / "you are here"
+       orange  = loads you can touch · green/plum/blue = physics in plots
+       green/amber = feedback only
+     ====================================================================== */
+  :root {
+    --font-scale: 0.75;        /* Change this one value to tune all text sizes. */
+    --control-scale: 0.5;     /* Compact controls; the top bar keeps scale 1. */
+    color-scheme: light;
+    --bg: #f3f5f4;
+    --surface: #ffffff;
+    --surface-2: #f7f9f8;
+    --ink: #1d2a30;
+    --ink-2: #4a5a62;          /* secondary text, ~7:1 on white */
+    --ink-3: #6b7a82;          /* captions only */
+    --line: #e2e8e5;
+    --accent: #2f7d7e;          /* navigation, active states (4.8:1 with white text) */
+    --accent-strong: #256566;
+    --accent-soft: #e2f1ef;
+    --force: #e0822f;           /* loads: arrows, handles, sliders */
+    --force-ink: #a4541a;       /* load-coloured text (4.6:1 on white) */
+    --force-soft: #fdf0e3;
+    --shear: #3b8f4f;
+    --moment: #9c4f98;
+    --deflect: #3f6aa6;
+    --rod: #3f6aa6;
+    --lin: #8e99a3;
+    --reaction: #5f6f78;
+    --dim: #7f6fa6;
+    --ok: #2f7a45;
+    --ok-bg: #e6f4ea;
+    --warn: #8a5a14;
+    --warn-bg: #fdf1dc;
+    /* colours the 3D scene reads */
+    --beam: #a3b8c6;
+    --beam-edge: #5f7482;
+    --wall: #e0d4c2;
+    --wall-hatch: #b9aa92;
+    --grid: #d3dbd7;
+    --scene-bg: #eef2f0;
+    /* names the plotting code reads */
+    --muted: #4a5a62;
+    --panel: #ffffff;
+    --text: #1d2a30;
+    --axis: #8d9aa1;
+    --plot-bg: #fbfcfb;
+
+    --radius: 16px;
+    --radius-sm: 12px;
+    --shadow: 0 1px 2px rgba(20, 30, 35, .04), 0 8px 24px rgba(20, 30, 35, .07);
+    --shadow-lg: 0 12px 40px rgba(20, 30, 35, .18);
+    --control-h: 44px;
+    --gap: 16px;
+    --pad: 20px;
+    --load-panel-height: clamp(180px, 28dvh, 240px);
+    --result-panel-height: 124px;
+    --intro-panel-height: 184px;
+    --stacked-panel-height: clamp(560px, 80dvh, 760px);
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 500 calc(16px * var(--font-scale))/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: grid; grid-template-rows: 64px minmax(0, 1fr);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, p { margin: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ---------------- Buttons and form controls ---------------- */
+  button {
+    font: inherit; font-weight: 600; line-height: 1; min-height: calc(var(--control-h) * var(--control-scale)); padding: calc(8px * var(--control-scale)) 18px;
+    border-radius: var(--radius-sm); border: 1px solid transparent; cursor: pointer;
+    background: var(--accent-soft); color: var(--accent-strong);
+    transition: background .15s var(--ease), color .15s, box-shadow .15s, transform .1s;
+  }
+  button:hover { background: var(--surface-2); }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover, var(--accent-strong)); }
+  button.ghost { background: transparent; color: var(--ink-2); }
+  button.ghost:hover { background: var(--surface-2); color: var(--ink); }
+  button:disabled { opacity: .4; cursor: default; transform: none; }
+  :focus-visible { outline: 3px solid rgba(47, 125, 126, .45); outline-offset: 2px; }
+  select {
+    line-height: 1;
+    font: inherit; font-size: calc(16px * var(--font-scale)); color: var(--ink); background-color: var(--surface); width: 100%;
+    min-height: calc(var(--control-h) * var(--control-scale)); padding: calc(8px * var(--control-scale)) 36px calc(8px * var(--control-scale)) 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+    appearance: none; -webkit-appearance: none; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%234a5a62' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 14px center;
+  }
+  select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .inbox {
+    display: inline-flex; align-items: center; min-height: calc(var(--control-h) * var(--control-scale));
+    border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); padding-right: 12px;
+  }
+  .inbox input {
+    line-height: 1;
+    width: 92px; border: 0; background: transparent; color: var(--ink); outline: none;
+    font: inherit; font-size: calc(16px * var(--font-scale)); font-variant-numeric: tabular-nums; padding: calc(8px * var(--control-scale)) 4px calc(8px * var(--control-scale)) 12px;
+  }
+  .inbox em { font-style: normal; color: var(--ink-3); font-size: calc(15px * var(--font-scale)); white-space: nowrap; flex-shrink: 0; }
+  .inbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .inbox.invalid { border-color: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); }
+  input[type="range"] { flex: 1; min-width: 110px; height: calc(28px * var(--control-scale)); accent-color: var(--accent); cursor: pointer; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .field, .group { display: flex; flex-direction: column; gap: 6px; }
+  .glabel, .flabel { font-size: calc(15px * var(--font-scale)); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+  .check { display: inline-flex; gap: 10px; align-items: center; font-weight: 600; cursor: pointer; min-height: calc(var(--control-h) * var(--control-scale)); }
+  .check input { accent-color: var(--accent); width: 20px; height: calc(20px * var(--control-scale)); }
+  /* Note icons open a small popover on click or tap. */
+  .hint {
+    display: inline-grid; place-items: center; width: 22px; height: calc(22px * var(--control-scale)); border-radius: 50%;
+    font-size: calc(13px * var(--font-scale)); font-weight: 800; font-style: normal; text-decoration: none; cursor: pointer;
+    background: var(--surface-2); color: var(--accent); border: 1px solid var(--line);
+  }
+  .hint:hover { background: var(--accent-soft); }
+  button.hint { width: 28px; height: calc(28px * var(--control-scale)); min-height: calc(28px * var(--control-scale)); padding: 0 0; flex: none; }
+  .hint:not(.scene-comment) {
+    width: 18px; height: 14px; min-height: 14px; padding: 0;
+    border: 0; border-radius: 0; background: transparent; box-shadow: none;
+    color: var(--ink-2); flex: none; line-height: 1;
+  }
+  .hint:not(.scene-comment):hover, .hint:not(.scene-comment)[aria-expanded="true"] {
+    background: transparent; color: var(--accent-strong);
+  }
+  .hint:not(.scene-comment) svg { width: 14px; height: 14px; display: block; pointer-events: none; }
+  .popover {
+    position: fixed; z-index: 30; max-width: 280px; padding: 12px 14px; border-radius: var(--radius-sm);
+    background: var(--ink); color: #fff; font-size: calc(15px * var(--font-scale)); line-height: 1.45; box-shadow: var(--shadow-lg);
+  }
+  .popover[hidden] { display: none; }
+
+  /* ---------------- Top bar: brand · progress rail · actions ---------------- */
+  .topbar {
+    --control-scale: 1;
+    display: flex; align-items: center; gap: 16px; padding: 0 var(--pad);
+    background: var(--surface); border-bottom: 1px solid var(--line); position: relative; z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: calc(19px * var(--font-scale)); letter-spacing: -.01em; white-space: nowrap; }
+  .topbar button { line-height: 1.5; }
+  .theme-picker { display: flex; align-items: center; gap: 6px; font-size: calc(14px * var(--font-scale)); color: var(--ink-2); }
+  .theme-picker select { width: 150px; height: 40px; min-height: 40px; padding: 6px 28px 6px 8px; }
+  .rail { flex: 1; display: flex; justify-content: center; align-items: center; min-width: 0; }
+  .rail .chip {
+    position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 40px;
+    padding: 4px; border-radius: 999px; background: transparent; color: var(--ink-3); font-weight: 600; font-size: calc(15px * var(--font-scale));
+  }
+  .rail .chip b {
+    display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: calc(14px * var(--font-scale));
+    background: var(--surface); border: 2px solid var(--line); color: var(--ink-3); transition: all .2s var(--ease);
+  }
+  .rail .chip .nm { display: none; padding-right: 12px; }
+  .rail .chip + .chip { margin-left: 18px; }
+  .rail .chip + .chip::before {               /* the line joining the steps */
+    content: ""; position: absolute; left: -18px; top: 50%; width: 18px; height: 2px; background: var(--line);
+  }
+  .rail .chip.done b { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+  .rail .chip.done + .chip::before { background: var(--accent); }
+  .rail .chip.active { background: var(--accent); color: #fff; }
+  .rail .chip.active b { background: #fff; border-color: #fff; color: var(--accent-strong); }
+  .rail .chip.active .nm { display: inline; }
+  .rail button.chip:hover:not(.active) { background: var(--surface-2); }
+  .rail button.chip:hover:not(.active) b { border-color: var(--accent); color: var(--accent-strong); }
+  .rail span.chip, .rail button.chip.locked { opacity: .5; cursor: not-allowed; }
+  .actions { display: flex; gap: 6px; }
+  .actions button { min-height: 40px; padding: 6px 14px; }
+  .actions #helpBtn { width: 40px; padding: 0; font-size: calc(18px * var(--font-scale)); border-radius: 50%; }
+
+  /* ---------------- Main: lesson · 3D view · results ---------------- */
+  #app {
+    display: grid; gap: var(--gap); padding: var(--gap) var(--pad) var(--pad); min-height: 0; height: 100%; overflow: hidden;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "left center right";
+  }
+  .card { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; }
+  #left { grid-area: left; display: flex; flex-direction: column; gap: var(--gap); min-width: 0; min-height: 0; height: 100%; overflow-y: auto; padding: 2px; margin: -2px; overflow-wrap: anywhere; }
+  #left .row, #left .lnav { flex-wrap: wrap; }
+  #left .inbox { max-width: 100%; }
+  #left select { min-width: 0; }
+  #center {
+    grid-area: center; min-width: 0; min-height: 0; height: 100%;
+    display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--load-panel-height); gap: var(--gap);
+  }
+  #right { grid-area: right; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--result-panel-height) minmax(0, 1fr); gap: var(--gap); min-width: 0; min-height: 0; height: 100%; }
+  #right.documentation-open { grid-template-rows: minmax(0, 1fr); }
+  #right.documentation-open > :not(#documentationPanel) { display: none !important; }
+  #documentationPanel { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+  #documentationPanel[hidden] { display: none; }
+  .documentation-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 20px; border-bottom: 1px solid var(--line); flex: none;
+  }
+  .documentation-head h2 { font-size: calc(22px * var(--font-scale)); }
+  .documentation-body { overflow-y: auto; min-height: 0; padding: 20px; line-height: 1.65; }
+  .documentation-body h3 { margin-top: 24px; font-size: calc(18px * var(--font-scale)); }
+  .documentation-body h3:first-child { margin-top: 0; }
+  .documentation-body p { margin-top: 8px; color: var(--ink-2); }
+  .documentation-body ul { padding-left: 22px; margin: 10px 0; color: var(--ink-2); }
+  .documentation-body li + li { margin-top: 8px; }
+  .documentation-body code { overflow-wrap: anywhere; color: var(--ink); }
+
+  /* Lesson card */
+  .lesson { display: flex; flex-direction: column; gap: 14px; flex: 1 0 auto; border-top: 5px solid var(--accent); }
+  .lesson .lvl { font-size: calc(13px * var(--font-scale)); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  .lesson h2 { font-size: calc(26px * var(--font-scale)); font-weight: 800; letter-spacing: -.02em; line-height: 1.2; margin-top: 2px; }
+  .lesson .goal { font-size: calc(16px * var(--font-scale)); color: var(--ink-2); margin-top: 6px; }
+  .phases { display: flex; align-items: center; gap: 6px; font-size: calc(14px * var(--font-scale)); font-weight: 700; color: var(--ink-3); }
+  .phases span { padding: 5px 12px; border-radius: 999px; background: var(--surface-2); transition: all .2s var(--ease); }
+  .phases span.on { background: var(--accent); color: #fff; }
+  .phases i { font-style: normal; color: var(--ink-3); }
+  .task { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .task .step { font-size: calc(14px * var(--font-scale)); font-weight: 700; color: var(--ink-3); letter-spacing: .02em; }
+  .task #lessonText { font-size: calc(16px * var(--font-scale)); line-height: 1.5; font-weight: 500; }
+  .opts { display: flex; flex-direction: column; gap: 8px; }
+  .opts:empty { display: none; }
+  .opts button {
+    text-align: left; font-size: calc(16px * var(--font-scale)); min-height: calc(24px * var(--control-scale)); padding: calc(2px * var(--control-scale)) 8px; line-height: 1.25;
+    background: var(--surface); color: var(--ink); border: 2px solid var(--line);
+  }
+  .opts button:hover { border-color: var(--accent); background: var(--surface-2); }
+  .opts button.right { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
+  .opts button.wrong { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+  .opts .target {
+    display: flex; align-items: center; gap: 10px; min-height: calc(24px * var(--control-scale)); padding: calc(2px * var(--control-scale)) 8px; border-radius: var(--radius-sm);
+    font-size: calc(16px * var(--font-scale)); line-height: 1.25; font-weight: 700; border: 2px dashed var(--line); color: var(--ink-3);
+  }
+  .opts .target.got { border: 2px solid var(--ok); background: var(--ok-bg); color: var(--ok); }
+  .feedback { font-size: calc(16px * var(--font-scale)); line-height: 1.5; padding: 12px 14px; border-radius: var(--radius-sm); }
+  .feedback:empty { display: none; }
+  .feedback.right { background: var(--ok-bg); color: var(--ok); }
+  .feedback.wrong { background: var(--warn-bg); color: var(--warn); }
+  .lnav { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 6px; }
+  .lnav #taskPrev { width: var(--control-h); padding: 0 0; font-size: calc(22px * var(--font-scale)); }
+  .lnav #taskNext { margin-left: auto; }
+  .dots { display: inline-flex; gap: 6px; }
+  .dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); transition: all .2s var(--ease); }
+  .dots i.done { background: var(--accent); opacity: .45; }
+  .dots i.now { background: var(--accent); width: 22px; border-radius: 5px; }
+
+  /* Explore mode (default): level intro + full set-up + an invitation to try tasks.
+     Tasks mode: the lesson card, with the set-up folded to a summary. */
+  body:not(.tasks-mode) #lesson, body:not(.tasks-mode) #setupToggle { display: none !important; }
+  body.tasks-mode #levelIntro, body.tasks-mode #tasksPromo { display: none !important; }
+  .intro { border-top: 5px solid var(--accent); flex: 0 0 var(--intro-panel-height); height: var(--intro-panel-height); min-height: 0; overflow-y: auto; }
+  .intro .lvl { font-size: calc(13px * var(--font-scale)); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  .intro h2 { font-size: calc(24px * var(--font-scale)); font-weight: 800; letter-spacing: -.02em; line-height: 1.2; margin-top: 2px; }
+  .intro p { font-size: calc(16px * var(--font-scale)); color: var(--ink-2); margin-top: 6px; }
+  .promo { flex: none; background: linear-gradient(135deg, var(--surface) 0%, var(--force-soft) 100%); }
+  .promo h3 { font-size: calc(17px * var(--font-scale)); font-weight: 800; }
+  .promo p { font-size: calc(15px * var(--font-scale)); color: var(--ink-2); margin: 4px 0 12px; }
+  .promo button { width: 100%; }
+  .lesson-close { align-self: flex-end; margin: -8px -8px -18px 0; min-height: calc(36px * var(--control-scale)); padding: calc(2px * var(--control-scale)) 12px; font-size: calc(14px * var(--font-scale)); }
+  #tasksBtn[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+  /* "Your beam" set-up: open in Level 0, a one-line summary afterwards */
+  .setup { padding: 16px 20px; flex: none; }
+  .setup-head { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; }
+  .setup-head #setupSummary { grid-column: 1 / -1; grid-row: 2; }
+  .setup-head h3 { font-size: calc(13px * var(--font-scale)); font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; }
+  .setup-head #setupSummary { font-size: calc(15px * var(--font-scale)); color: var(--ink-2); flex: 1; min-width: 0; }
+  .setup-head #setupToggle { min-height: calc(36px * var(--control-scale)); padding: calc(4px * var(--control-scale)) 14px; font-size: calc(15px * var(--font-scale)); }
+  .setup-body { display: none; flex-direction: column; gap: 14px; margin-top: 14px; }
+  .setup.open .setup-body { display: flex; }
+  .setup.open #setupSummary { display: none; }
+  .dims { display: flex; flex-wrap: wrap; gap: 10px 12px; }
+  .dims .field { flex: 1 1 110px; }
+  .dims .inbox { width: 100%; }
+  .dims .inbox input { width: 100%; min-width: 0; }
+  .manual-inertia .inbox { width: 100%; }
+  .manual-inertia input { width: 100%; min-width: 0; }
+  .manual-inertia button { min-height: calc(32px * var(--control-scale)); padding: calc(4px * var(--control-scale)) 8px; font-size: calc(14px * var(--font-scale)); }
+  #setup { --beam-unit-width: 8ch; }
+  #setup .inbox { width: 100%; padding-right: 6px; gap: 4px; }
+  #setup .inbox input, #setup .inbox output { flex: 1 1 0; width: 0; min-width: 0; }
+  #setup .inbox input { padding-left: 6px; }
+  #setup .inbox em { flex: 0 0 var(--beam-unit-width); width: var(--beam-unit-width); text-align: right; }
+  .material-row { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px; }
+  .material-row .glabel { white-space: nowrap; }
+  .material-row select { min-width: 0; padding-left: 6px; padding-right: 20px; background-position: right 6px center; text-overflow: ellipsis; }
+  .material-value { display: flex; flex-direction: column; gap: 4px; }
+  #materialEValue { padding: 2px 4px 2px 6px; line-height: 1; font-variant-numeric: tabular-nums; }
+
+  /* 3D view */
+  #view {
+    position: relative; min-width: 0; min-height: 0; height: 100%;
+    overflow: hidden; border-radius: var(--radius); box-shadow: var(--shadow);
+    background: radial-gradient(120% 90% at 50% 20%, var(--plot-bg) 0%, var(--scene-bg) 55%, var(--line) 100%);
+  }
+  #view canvas { display: block; }
+  #view .viewbar {
+    position: absolute; left: 14px; top: 14px; z-index: 2; display: flex; flex-wrap: wrap; gap: 2px; padding: 4px;
+    max-width: calc(100% - 120px);
+    background: var(--surface); backdrop-filter: blur(8px); border-radius: 14px; box-shadow: var(--shadow);
+  }
+  .viewbar button { min-height: calc(38px * var(--control-scale)); padding: calc(4px * var(--control-scale)) 14px; font-size: calc(15px * var(--font-scale)); background: transparent; color: var(--ink-2); }
+  .viewbar button:hover { background: var(--surface-2); color: var(--ink); }
+  .viewbar button.active { background: var(--accent); color: #fff; }
+  .viewbar .unit-picker { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 6px; padding: 0 6px; font-size: calc(14px * var(--font-scale)); color: var(--ink-2); }
+  .viewbar select { width: auto; max-width: 100%; min-width: 0; min-height: calc(38px * var(--control-scale)); font-size: calc(14px * var(--font-scale)); }
+  .zoom-controls {
+    position: absolute; left: 14px; bottom: 14px; z-index: 4;
+    display: flex; align-items: center; gap: 4px; padding: 4px;
+    background: var(--surface); border-radius: var(--radius-sm); box-shadow: var(--shadow);
+  }
+  .zoom-controls button { width: 44px; min-height: calc(44px * var(--control-scale)); padding: 0 0; font-size: calc(24px * var(--font-scale)); }
+  .zoom-controls output { min-width: 48px; text-align: center; color: var(--ink-2); font-size: calc(14px * var(--font-scale)); font-variant-numeric: tabular-nums; }
+  #view[data-text-visible="false"] :is(.tag, .badge, .note, .status, .scene-comment, #cbar3d b, #cbar3d .ends, #triad text) {
+    display: none !important;
+  }
+  .badge {
+    position: absolute; left: 14px; top: calc(var(--viewbar-h, 46px) + 24px); z-index: 2; font-size: calc(15px * var(--font-scale)); font-weight: 700;
+    padding: 6px 12px; border-radius: 10px; background: var(--surface); color: var(--ink-2); box-shadow: var(--shadow);
+  }
+  .badge.magnified { background: var(--warn-bg); color: var(--warn); }
+  /* Levels 6-7: how far apart the rod model's and simple theory's free ends are */
+  .badge.dev { top: auto; bottom: 80px; color: var(--ink); max-width: calc(100% - 28px); box-shadow: 0 0 0 2px var(--rod), var(--shadow); }
+  .badge.dev .lin { color: var(--ink-2); font-weight: 600; }
+  .badge.dev .rod { color: var(--rod); font-weight: 600; }
+  #devBadge[hidden], #bigNote[hidden] { display: none !important; }
+  #bigNote { flex: none; padding: 6px 10px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: calc(14px * var(--font-scale)); }
+  .status {
+    position: absolute; right: 14px; bottom: 16px; z-index: 2; max-width: min(360px, 44%);
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px; text-align: right; font-size: calc(15px * var(--font-scale));
+  }
+  .pill { padding: 6px 12px; border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); }
+  .pill:empty { display: none; }
+  #triad { position: absolute; right: 10px; top: 8px; width: 96px; height: 96px; z-index: 1; }
+  .note { position: absolute; right: 18px; top: calc(var(--viewbar-h, 46px) + 60px); z-index: 1; font-size: calc(13px * var(--font-scale)); color: var(--ink-3); text-align: right; max-width: 220px; }
+  .tag {
+    position: absolute; pointer-events: none; white-space: nowrap; transform: translate(-50%, -100%); z-index: 1;
+    font-size: calc(15px * var(--font-scale)); font-weight: 700; padding: 4px 10px; border-radius: 999px;
+    background: var(--surface); color: var(--ink); box-shadow: 0 2px 8px rgba(20, 30, 35, .12);
+  }
+  .tag.dim { color: var(--dim); }
+  .tag.force { color: var(--force-ink); }
+  .tag.lin { color: var(--ink-2); }
+  .tag.rodtag { color: var(--rod); }
+  .tag.dev { color: var(--ink); font-weight: 800; box-shadow: 0 0 0 2px var(--rod), 0 2px 8px rgba(20, 30, 35, .12); }
+  .tag.shear { color: var(--shear); }
+  .tag.moment { color: var(--moment); }
+  .tag.reaction { color: var(--reaction); }
+  .tag.found { color: var(--accent-strong); box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(20, 30, 35, .12); }
+  #view .scene-comment {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: calc(32px * var(--control-scale)); min-height: calc(32px * var(--control-scale)); padding: calc(6px * var(--control-scale)) 6px;
+    border: 1px solid var(--line); border-radius: 50%; pointer-events: auto;
+    background: var(--surface); color: var(--ink-2); cursor: pointer;
+    z-index: 3;
+  }
+  #view .scene-comment:hover, #view .scene-comment[aria-expanded="true"] {
+    background: var(--accent-soft); color: var(--accent-strong);
+  }
+  #view .scene-comment svg { width: 20px; height: calc(20px * var(--control-scale)); flex: none; }
+
+  /* A reserved control area keeps the visualizer height identical across lessons. */
+  .loadbar {
+    position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow-y: auto;
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; padding: 12px 16px;
+    align-content: flex-start;
+    background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow);
+  }
+  .loadbar .group { flex: 1 1 220px; min-width: 0; }
+  .loadbar .row { flex-wrap: wrap; }
+  .loadbar input[type="range"] { accent-color: var(--force); }
+  .loadbar #cutSlider { accent-color: var(--shear); }
+  .loadbar .small { font-size: calc(15px * var(--font-scale)); color: var(--ink-2); white-space: nowrap; }
+  .loadbar .small b { color: var(--ink); }
+  .loadbar .empty { align-self: center; font-size: calc(16px * var(--font-scale)); color: var(--ink-2); padding: 8px 0; }
+  .loadbar .check { flex: none; }
+  .loadbar [hidden], .loadbar .pickhide { display: none !important; }
+  .loadbar #loadGroup { flex: 1 1 230px; }
+  .loadbar #loadPick, .loadbar #bigGroup { flex: none; }
+  .seg { display: flex; gap: 2px; padding: 3px; background: var(--surface-2); border-radius: 12px; }
+  .seg button { min-height: calc(38px * var(--control-scale)); padding: calc(4px * var(--control-scale)) 14px; background: transparent; color: var(--ink-2); }
+  .seg button:hover { background: var(--surface); color: var(--ink); }
+  .seg button.active { background: var(--force); color: #fff; }
+
+  /* Results: the key number, then one plot at a time */
+  .result { padding: 14px 20px; border-left: 6px solid var(--force); min-height: 0; height: 100%; overflow: auto; overflow-wrap: anywhere; }
+  .result.at-rest { border-left-color: var(--accent); }
+  .result .rlabel { font-size: calc(13px * var(--font-scale)); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+  .result .rvalue { font-size: calc(36px * var(--font-scale)); font-weight: 800; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .result .rsub { font-size: calc(15px * var(--font-scale)); color: var(--ink-2); margin-top: 4px; }
+  .plots { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 18px; }
+  .plots-tools { flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  .plots-head { display: flex; gap: 8px; align-items: center; flex: none; }
+  .plots-head .tabs { flex: 1; }
+  #plotExpand { width: 44px; padding: 0 0; font-size: calc(20px * var(--font-scale)); flex: none; }
+  /* Enlarged plot: the plots card fills most of the screen */
+  #plotsCard.expanded { position: fixed; inset: 84px 40px 32px; z-index: 16; padding: 22px 26px; box-shadow: var(--shadow-lg); }
+  #plotShade { position: fixed; inset: 0; z-index: 15; background: rgba(29, 42, 48, .45); }
+  #plotShade[hidden] { display: none; }
+  .tabs { display: flex; gap: 2px; padding: 4px; background: var(--surface-2); border-radius: 14px; flex: none; }
+  .tabs button { flex: 1 1 0; min-width: 0; min-height: calc(38px * var(--control-scale)); padding: calc(4px * var(--control-scale)) 8px; font-size: calc(15px * var(--font-scale)); background: transparent; color: var(--ink-2);
+                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tabs button:hover { color: var(--ink); background: var(--surface); }
+  .tabs button.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgba(20, 30, 35, .12); }
+  #plotsBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; }
+  #plotsBody svg { min-height: 0; min-width: 0; }
+  .panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; position: relative; }
+  .panel h3 { font-size: calc(17px * var(--font-scale)); font-weight: 700; }
+  .sub { font-size: calc(15px * var(--font-scale)); color: var(--ink-2); }
+  .sub b { color: var(--ink); }
+  .tab-hidden { display: none !important; }
+  #plotSvg { flex: 1 1 0; min-height: 200px; width: 100%; display: block; overflow: visible; touch-action: none; }
+  .diag { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+  .dlabel { font-size: calc(15px * var(--font-scale)); font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .dlabel .unit { font-weight: 500; color: var(--ink-3); }
+  .diag svg { flex: 1 1 0; min-height: 200px; width: 100%; display: block; overflow: visible; touch-action: none; cursor: ew-resize; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  /* On/off switch (shear direction arrows) */
+  .switch { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: calc(14px * var(--font-scale)); font-weight: 600;
+            color: var(--ink-2); cursor: pointer; user-select: none; min-height: calc(32px * var(--control-scale)); position: relative; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: calc(1px * var(--control-scale)); }
+  .switch .track { position: relative; width: 40px; height: calc(22px * var(--control-scale)); border-radius: 999px; background: #cfd8d4; transition: background .2s var(--ease); flex: none; }
+  .switch .track::after { content: ""; position: absolute; left: 3px; top: calc(3px * var(--control-scale)); width: 16px; height: calc(16px * var(--control-scale)); border-radius: 50%;
+                          background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .2s var(--ease); }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(18px); }
+  .switch input:focus-visible + .track { outline: 3px solid rgba(47, 125, 126, .45); outline-offset: 2px; }
+  .dirnote { font-size: calc(14px * var(--font-scale)); color: var(--ink-2); }
+  /* Level 6: choose the point's height and the element's angle */
+  .pointctl { flex: 0 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; min-width: 0; }
+  .pointctl .group { min-width: 0; align-self: start; }
+  .pointctl input[type="range"] { width: 100%; min-width: 0; }
+  body[data-level="3"] .pointctl { grid-template-columns: minmax(0, 1fr); }
+  #ySlider { accent-color: var(--ink); }
+  #thSlider { accent-color: var(--moment); }
+  #mohrCard { overflow: hidden; }
+  #mohrCard .pair { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
+  #mohrCard .pair.compare { position: relative; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  #mohrCard .pair.compare::before {
+    content: ""; position: absolute; left: calc(50% - .5px); top: 0; bottom: 0;
+    width: 1px; background: var(--line); pointer-events: none;
+  }
+  #mohrCard .mview { min-width: 0; }
+  #mohrCard .mview + .mview { border-top: 0; padding-top: 0; }
+  #mohrCard .pair.compare .mview + .mview { border-top: 0; padding-top: 0; border-left: 0; padding-left: 0; }
+  /* Levels 6-7: which model the stresses come from, and the two stacked views when comparing */
+  body:not([data-level="6"]):not([data-level="7"]) .l67 { display: none !important; }
+  .pair { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  .mview { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+  .mview[hidden] { display: none !important; }
+  .mview + .mview { border-top: 1px solid var(--line); padding-top: 8px; }
+  .mview .vhead { font-size: calc(14px * var(--font-scale)); font-weight: 700; display: flex; align-items: center; gap: 8px; flex: none; }
+  .mview .vhead .tagm { font-size: calc(12px * var(--font-scale)); font-weight: 800; letter-spacing: .05em; text-transform: uppercase;
+                        padding: 2px 8px; border-radius: 999px; color: #fff; background: var(--ink-2); }
+  .mview[data-model="rod"] .vhead .tagm { background: var(--rod); }
+  .mview .vhead .where { font-weight: 500; color: var(--ink-3); }
+  .mview svg { flex: 1 1 0; min-height: 150px; width: 100%; display: block; overflow: visible; }
+  .mview .vmsg { flex: 1 1 0; display: grid; place-items: center; text-align: center; font-size: calc(15px * var(--font-scale)); color: var(--ink-2);
+                 border: 1px dashed var(--line); border-radius: var(--radius-sm); padding: 14px; }
+  /* Mohr's circle: legend and the desktop app's output table (σ1, σ2, σθ, τθ, τmax) */
+  .mlegend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: calc(13px * var(--font-scale)); color: var(--ink-2); flex: none; }
+  .mlegend span { display: inline-flex; align-items: center; gap: 5px; }
+  .mlegend svg { width: 14px; height: 14px; flex: none; min-height: 0; overflow: visible; }
+  .mout { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px 10px; font-size: calc(13px * var(--font-scale)); flex: none;
+          background: var(--surface-2); border-radius: 10px; padding: 6px 10px; font-variant-numeric: tabular-nums; }
+  .mout div { display: flex; flex-direction: column; min-width: 0; }
+  .mout dt { color: var(--ink-3); font-weight: 600; white-space: nowrap; }
+  .mout dd { margin: 0; font-weight: 700; color: var(--rod); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mout[hidden], .mview .vmsg[hidden] { display: none !important; }
+  /* Each theory has its own column, with its values beneath the circle. */
+  #pMohr .mview { display: flex; flex-direction: column; gap: 4px; }
+  #mohrCard .mview svg { min-height: 0; min-width: 0; height: 0; flex: 1 1 0; overflow: hidden; }
+  #pMohr .mout { grid-template-columns: 1fr; align-content: center; gap: 3px; }
+  #pMohr .mout div { flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; }
+  #pMohr .mout dd { overflow: visible; }
+  @media (max-width: 560px) {
+    .mout { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #pMohr .mview { display: flex; }
+    #pMohr .mout { grid-template-columns: 1fr; }
+  }
+  /* Level 7: colour scale on the 3D view */
+  .cbar3d { position: absolute; right: 16px; top: 144px; z-index: 1; width: 190px; padding: 10px 12px; border-radius: 12px;
+            background: var(--surface); box-shadow: var(--shadow); font-size: calc(13px * var(--font-scale)); color: var(--ink-2); }
+  .cbar3d b { display: block; font-size: calc(14px * var(--font-scale)); color: var(--ink); margin-bottom: 6px; }
+  .cbar3d .ramp { height: 12px; border-radius: 4px; }
+  .cbar3d .ends { display: flex; justify-content: space-between; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .dirnote[hidden] { display: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: calc(15px * var(--font-scale)); }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .legend i { display: inline-block; width: 28px; border-top: 3px solid; }
+  .legend i.dash { border-top-style: dashed; }
+  #rodOut { display: grid; gap: 2px; flex: none; min-width: 0; }
+  #rodOut span { white-space: nowrap; overflow-x: auto; }
+  #secSvg { flex: 1 1 0; min-height: 180px; width: 100%; }
+  .props { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: calc(16px * var(--font-scale)); margin: 0; align-items: center; }
+  .props dt { color: var(--ink-2); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .props dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .plot-tip {
+    position: absolute; pointer-events: none; display: none; white-space: nowrap; z-index: 4;
+    font-size: calc(14px * var(--font-scale)); padding: 8px 12px; border-radius: 10px; background: var(--ink); color: #fff; box-shadow: var(--shadow-lg);
+  }
+  .plot-tip b { color: #fff; }
+  .plot-hint {
+    position: absolute; left: 50%; top: 55%; transform: translate(-50%, -50%); width: 80%;
+    text-align: center; font-size: calc(16px * var(--font-scale)); color: var(--ink-2); background: var(--surface);
+    border: 1px dashed var(--line); border-radius: var(--radius-sm); padding: 14px 16px;
+  }
+
+  /* ---------------- Guidance: pulses, "NEW" badges ---------------- */
+  @keyframes hintPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(224, 130, 47, 0); } 50% { box-shadow: 0 0 0 7px rgba(224, 130, 47, .35); } }
+  .pulse-hint { animation: hintPulse 1.5s ease-in-out 4; border-radius: 14px; }
+  .is-new { position: relative; animation: hintPulse 1.5s ease-in-out 4; border-radius: 14px; }
+  .is-new::after {
+    content: "NEW"; position: absolute; top: -10px; right: -6px; font-size: calc(11px * var(--font-scale)); font-weight: 800; letter-spacing: .06em;
+    padding: 2px 7px; border-radius: 999px; background: var(--force); color: #fff;
+  }
+
+  /* ---------------- Overlays: welcome, level recap, tour ---------------- */
+  .overlay {
+    position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px;
+    background: rgba(29, 42, 48, .45); backdrop-filter: blur(3px); animation: fadeIn .25s var(--ease);
+  }
+  .overlay[hidden] { display: none; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes popIn { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+  .dialog {
+    width: min(560px, 100%); background: var(--surface); border-radius: 22px; box-shadow: var(--shadow-lg);
+    padding: 32px; animation: popIn .35s var(--ease); max-height: calc(100vh - 40px); overflow-y: auto;
+  }
+  .dialog h2 { font-size: calc(30px * var(--font-scale)); font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
+  .dialog .lead { font-size: calc(18px * var(--font-scale)); color: var(--ink-2); margin-top: 8px; }
+  .steps3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 24px 0; }
+  .steps3 div { background: var(--surface-2); border-radius: 14px; padding: 14px; text-align: center; font-size: calc(15px * var(--font-scale)); color: var(--ink-2); }
+  .steps3 b { display: block; font-size: calc(17px * var(--font-scale)); color: var(--ink); margin: 6px 0 2px; }
+  .steps3 .ico { font-size: calc(26px * var(--font-scale)); }
+  .steps3.help-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .help-options .help-option {
+    padding: calc(14px * var(--control-scale)) 14px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line);
+    font-size: calc(15px * var(--font-scale)); font-weight: 500; text-align: center;
+  }
+  .help-options .help-option:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .dialog .btns { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
+  .dialog ul { padding-left: 22px; margin: 18px 0; font-size: calc(17px * var(--font-scale)); line-height: 1.55; }
+  .dialog li { margin-bottom: 6px; }
+  .done-mark {
+    width: 64px; height: 64px; border-radius: 50%; background: var(--ok-bg); color: var(--ok);
+    display: grid; place-items: center; font-size: calc(34px * var(--font-scale)); font-weight: 800; margin-bottom: 14px; animation: popIn .5s var(--ease);
+  }
+  /* Tour: a clear "hole" over the part being explained, everything else dimmed */
+  #coachBlock { position: fixed; inset: 0; z-index: 20; }
+  #coachBlock[hidden], #coachHole[hidden] { display: none; }
+  #coachHole {
+    position: fixed; z-index: 21; border-radius: 14px; pointer-events: none;
+    box-shadow: 0 0 0 4px var(--accent), 0 0 0 9999px rgba(29, 42, 48, .58);
+    transition: left .3s var(--ease), top .3s var(--ease), width .3s var(--ease), height .3s var(--ease);
+  }
+  #coachCard {
+    position: fixed; z-index: 22; width: 340px; transition: left .3s var(--ease), top .3s var(--ease); background: var(--surface); border-radius: 18px; padding: 20px;
+    box-shadow: var(--shadow-lg); animation: popIn .3s var(--ease);
+  }
+  #coachCard[hidden] { display: none; }
+  #coachCard h3 { font-size: calc(19px * var(--font-scale)); font-weight: 800; }
+  #coachCard p { font-size: calc(16px * var(--font-scale)); color: var(--ink-2); margin: 8px 0 14px; }
+  #coachCard .btns { display: flex; align-items: center; gap: 10px; }
+  #coachCard .count { font-size: calc(14px * var(--font-scale)); color: var(--ink-3); margin-right: auto; }
+  #coachCard .kicker { font-size: calc(13px * var(--font-scale)); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+
+  .server-msg { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: rgba(243, 245, 244, .92); }
+  .server-msg[hidden] { display: none; }
+  .server-msg code { background: var(--accent-soft); padding: 2px 6px; border-radius: 6px; }
+
+  /* ---------------- Level-specific pieces ---------------- */
+  body:not([data-level="0"]) .l0 { display: none !important; }
+  body:not([data-level="3"]) .l3 { display: none !important; }
+  body:not([data-level="5"]) .l5 { display: none !important; }
+  body:not([data-level="6"]) .l6 { display: none !important; }
+  body:not([data-level="7"]) .l7 { display: none !important; }
+  body:not([data-level="3"]):not([data-level="6"]) .lcut { display: none !important; }
+  body[data-level="6"] .not67, body[data-level="7"] .not67 { display: none !important; }
+  body:not([data-rod]) .lrod { display: none !important; }
+  body[data-rod] .notrod { display: none !important; }
+  body[data-level="0"] .lpos { display: none !important; }
+  body[data-level="3"] .not3 { display: none !important; }
+  body:not([data-level="3"]):not([data-level="4"]):not([data-level="5"]):not([data-level="6"]):not([data-level="7"]) .lload { display: none !important; }
+  body:not(.use-P) .lP, body:not(.use-W) .lW, body:not(.use-M) .lM, body:not(.use-F) .lF { display: none !important; }
+
+  /* ---------------- Respect "reduce motion" ---------------- */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+
+  /* ---------------- Smaller laptops ---------------- */
+  @media (max-width: 1360px) {
+    .result .rvalue { font-size: calc(32px * var(--font-scale)); }
+    .lesson h2 { font-size: calc(23px * var(--font-scale)); }
+  }
+  /* ---------------- Tablets (landscape) and small laptops: results under the view ---------------- */
+  @media (max-width: 1150px) {
+    html, body { height: auto; }
+    body { grid-template-rows: 64px auto; }
+    #app { height: auto; overflow: visible; grid-template-columns: 320px minmax(0, 1fr); grid-template-rows: repeat(2, var(--stacked-panel-height)); grid-template-areas: "left center" "left right"; }
+    .rail .chip.active .nm { display: none; }
+  }
+  /* ---------------- Tablets (portrait) and phones: one column ---------------- */
+  @media (max-width: 800px) {
+    :root { --pad: 12px; --gap: 12px; }
+    #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: none; }
+    #left { display: contents; }
+    #center, #right, .lesson, .setup { grid-area: auto; grid-column: 1; }
+    .lesson { flex: none; }
+    .lesson { order: 1; }
+    #center { order: 2; height: var(--stacked-panel-height); }
+    #right { order: 3; height: var(--stacked-panel-height); }
+    .setup { order: 4; }
+    body { grid-template-rows: auto auto; }
+    .topbar { flex-wrap: wrap; gap: 8px 12px; padding: 10px var(--pad); }
+    .rail { order: 3; flex-basis: 100%; justify-content: space-between; }
+    .actions { margin-left: auto; }
+    .brand span { display: none; }
+    .actions #undoBtn span, .actions #resetBtn span, .actions #tasksBtn span { display: none; }
+    #plotsCard.expanded { inset: 12px; }
+    .rail .chip + .chip { margin-left: 8px; }
+    .rail .chip + .chip::before { left: -8px; width: 8px; }
+    .rail .chip b { width: 28px; height: 28px; }
+    #triad, .note { display: none; }
+    #view .viewbar { max-width: calc(100% - 28px); }
+    .status { max-width: calc(100% - 28px); bottom: 12px; }
+    .badge.dev { bottom: 80px; }
+    .result .rvalue { font-size: calc(30px * var(--font-scale)); }
+    .steps3, .steps3.help-options { grid-template-columns: 1fr; }
+    .dialog { padding: 24px; }
+  }
+  [data-advanced="true"] #loadbar {
+    color-scheme: dark;
+    color: var(--ink);
+    --bg: #101820; --surface: #1a2631; --surface-2: #21313e;
+    --ink: #edf3f7; --ink-2: #bdcdd7; --ink-3: #a5b8c5;
+    --line: #354958; --accent: #377f80; --accent-strong: #a2e5df;
+    --accent-soft: #254447; --force-ink: #ffb976; --force-soft: #463323;
+    --shear: #83ce91; --moment: #d89bd5; --deflect: #91bafa;
+    --rod: #91bafa; --lin: #b0bdc9; --reaction: #afbec9; --dim: #c0a8eb;
+    --ok: #9bddad; --ok-bg: #203d30; --warn: #ffd391; --warn-bg: #463822;
+    --beam-edge: #9bb2c1; --wall: #4e4b48; --wall-hatch: #8c8780;
+    --grid: #354958; --scene-bg: #15212b;
+    --muted: #bdcdd7; --panel: #1a2631; --text: #edf3f7;
+    --axis: #9bafbd; --plot-bg: #15212b;
+  }
+  [data-advanced="true"] #advancedBtn { border-color: var(--accent-strong); }
+  #advancedPanel {
+    position: relative; flex: 0 0 100%; min-width: 0;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+  }
+  #advancedPanel[hidden] { display: none; }
+  #advancedPanel .inbox { width: 100%; }
+  #advancedPanel input { width: 100%; min-width: 0; font-family: ui-monospace, monospace; }
+  [data-advanced="true"] #gW { display: none !important; }
+
+  /* Keep dense controls readable at the accepted body font size. */
+  select, .inbox input { line-height: 1; }
+  .topbar select { line-height: 1.5; }
+  .viewbar select { padding-top: calc(6px * var(--control-scale)); padding-bottom: calc(6px * var(--control-scale)); }
+  .manual-inertia button { padding-top: calc(3.5px * var(--control-scale)); padding-bottom: calc(3.5px * var(--control-scale)); }
+  .opts button, .opts .target, .opts .target.got {
+    min-height: calc(24px * var(--control-scale)); padding-top: 0; padding-bottom: 0;
+    border-width: 1px; line-height: calc(13.333333px * var(--font-scale));
+  }
+  #view .scene-comment { padding-top: 0; padding-bottom: 0; }
+  .help-options .help-option {
+    display: grid; grid-template-columns: 28px minmax(0, 1fr); grid-template-rows: auto auto;
+    column-gap: 8px; min-height: 52px; padding: 4px 14px; text-align: left;
+  }
+  .help-options .help-option .ico { grid-row: 1 / 3; align-self: center; }
+  .help-options .help-option b { margin: 0; }
+
+  /* Option rows fit their panel; only inputs use the remaining width. */
+  #setupBody { overflow-x: hidden; }
+  #loadbar { container-type: inline-size; overflow-x: hidden; }
+  :is(#lenGroup, #dims .field, #loadbar .group) {
+    display: grid; grid-template-columns: fit-content(55%) minmax(0, 1fr);
+    align-items: center; justify-content: stretch; gap: 4px 0.2rem;
+    width: 100%; max-width: 100%; min-width: 0;
+  }
+  :is(#lenGroup, #dims .field, #loadbar .group) > :is(.glabel, .flabel) {
+    grid-column: 1; grid-row: 1; white-space: nowrap;
+    width: auto; min-width: 0; max-width: 100%; overflow: hidden;
+  }
+  :is(#lenGroup, #loadbar .group) > .row { display: contents; }
+  :is(#lenGroup, #dims .field, #loadbar .group) .inbox {
+    grid-column: 2; grid-row: 1; width: 100%; min-width: 0; max-width: 100%;
+    padding-right: 4px; gap: 0.2rem;
+    display: grid; grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  :is(#lenGroup, #dims .field, #loadbar .group) .inbox input {
+    width: 100%; min-width: 0; max-width: 100%; padding-left: 4px; padding-right: 0;
+  }
+  :is(#lenGroup, #dims .field, #loadbar .group) .inbox input[type="number"] {
+    appearance: textfield; -moz-appearance: textfield;
+  }
+  :is(#lenGroup, #dims .field, #loadbar .group) .inbox input::-webkit-inner-spin-button,
+  :is(#lenGroup, #dims .field, #loadbar .group) .inbox input::-webkit-outer-spin-button {
+    -webkit-appearance: none; margin: 0;
+  }
+  :is(#lenGroup, #dims .field, #loadbar .group) .inbox em {
+    width: auto; flex-basis: auto; white-space: nowrap; text-align: right;
+  }
+  :is(#lenGroup, #loadbar .group) input[type="range"] {
+    grid-column: 1 / -1; grid-row: 2; width: 100%; min-width: 0; margin: 0;
+  }
+  #dims { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #loadbar > .group { flex-basis: 100%; }
+  #loadbar .group > :is(select, .seg), #cutX {
+    grid-column: 2; grid-row: 1; white-space: nowrap;
+    width: 100%; min-width: 0; max-width: 100%;
+  }
+  #loadbar .seg { display: flex; flex-wrap: wrap; }
+  #totalOut { grid-column: 1 / -1; grid-row: 3; white-space: nowrap; }
+  #advancedPanel { min-width: 0; gap: 0.2rem; }
+  #advancedPanel .inbox { width: 100%; min-width: 0; }
+  #pointControls { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+  body[data-level="3"] #pointControls { grid-template-columns: minmax(0, 1fr); }
+  #pointControls .group { grid-template-columns: minmax(0, 1fr) max-content; }
+  #pointControls #cutX { width: auto; }
+  @container (max-width: 520px) {
+    #pointControls { grid-template-columns: minmax(0, 1fr); }
+  }
+  #sectionDimensionLegend {
+    display: flex; flex-wrap: wrap; gap: 3px 14px; flex: none;
+    margin: 0 0 8px; font-size: calc(15px * var(--font-scale)); color: var(--ink-2);
+  }
+  #sectionDimensionLegend > div { display: flex; gap: 5px; align-items: baseline; }
+  #sectionDimensionLegend dt { font-weight: 700; color: var(--dim); }
+  #sectionDimensionLegend dd { margin: 0; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="3" y="5" width="5" height="22" rx="1.5" fill="#2f7d7e"/>
+      <path d="M8 13 C 16 13, 22 15, 28 20" stroke="#3f6aa6" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M27 4v8" stroke="#e0822f" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M24.3 9.5l2.7 3 2.7-3" fill="none" stroke="#e0822f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>Beam Explorer</span>
+  </div>
+  <label class="theme-picker" for="themeSelect">Theme
+    <select id="themeSelect" aria-label="Application theme">
+      <option>Classic (Current)</option>
+      <option>Aurora Clay</option>
+      <option>Coastal Ink</option>
+      <option>Terracotta Paper</option>
+      <option>Citrus Slate</option>
+      <option>Ruby Fog</option>
+      <option selected>Midnight Mint</option>
+      <option>Sandstone Navy</option>
+    </select>
+  </label>
+  <nav class="rail" aria-label="Learning path">
+    <button class="chip" data-level="0" title="Level 0 · Meet the beam"><b>0</b><span class="nm">Meet the beam</span></button>
+    <button class="chip" data-level="1" title="Level 1 · Push the tip"><b>1</b><span class="nm">Push the tip</span></button>
+    <button class="chip" data-level="2" title="Level 2 · Spread the load"><b>2</b><span class="nm">Spread the load</span></button>
+    <button class="chip" data-level="3" title="Level 3 · Look inside"><b>3</b><span class="nm">Look inside</span></button>
+    <button class="chip" data-level="4" title="Level 4 · Big bends"><b>4</b><span class="nm">Big bends</span></button>
+    <button class="chip" data-level="5" title="Level 5 · More loads"><b>5</b><span class="nm">More loads</span></button>
+    <button class="chip" data-level="6" title="Level 6 · Mohr's circle"><b>6</b><span class="nm">Mohr's circle</span></button>
+    <button class="chip" data-level="7" title="Level 7 · Stress contours"><b>7</b><span class="nm">Stress contours</span></button>
+    <span class="chip" title="Coming later: Engineer mode (units, export, AI assistant)"><b>8</b><span class="nm">Engineer mode</span></span>
+  </nav>
+  <div class="actions">
+    <button id="advancedBtn" aria-pressed="false" aria-controls="advancedPanel" title="Switch between basic and advanced spatial properties">Advanced</button>
+    <button id="tasksBtn" aria-pressed="false" title="Guided tasks for this level">🎯 <span>Tasks</span></button>
+    <button id="undoBtn" class="ghost" title="Undo the last change (Ctrl+Z)" disabled>↶ <span>Undo</span></button>
+    <button id="resetBtn" class="ghost" title="Go back to the starting beam and loads">↺ <span>Reset</span></button>
+    <button id="helpBtn" title="Help and tour" aria-label="Help and tour">?</button>
+  </div>
+</header>
+
+<main id="app">
+  <!-- ======================= Left: lesson and beam set-up ======================= -->
+  <div id="left">
+    <section id="levelIntro" class="card intro">
+      <span class="lvl" id="introLevel"></span>
+      <h2 id="introTitle"></h2>
+      <p id="introGoal"></p>
+    </section>
+
+    <section id="lesson" class="card lesson" aria-live="polite">
+      <button id="tasksClose" class="ghost lesson-close" title="Close the tasks and explore freely">✕ Close</button>
+      <div>
+        <span class="lvl" id="lessonLevel"></span>
+        <h2 id="lessonTitle"></h2>
+        <p class="goal" id="lessonGoal"></p>
+      </div>
+      <div class="phases" id="lessonPhases" aria-hidden="true">
+        <span data-ph="predict">Predict</span><i>→</i><span data-ph="try">Try</span><i>→</i><span data-ph="explain">Explain</span>
+      </div>
+      <div class="task">
+        <span class="step" id="lessonStep"></span>
+        <p id="lessonText"></p>
+        <div class="opts" id="lessonOpts"></div>
+        <div class="feedback" id="lessonFeedback"></div>
+      </div>
+      <div class="lnav">
+        <button id="taskPrev" class="ghost" title="Previous task" aria-label="Previous task">‹</button>
+        <span class="dots" id="lessonDots"></span>
+        <button id="taskNext" class="primary">Next ›</button>
+      </div>
+    </section>
+
+    <section id="setup" class="card setup">
+      <div class="setup-head">
+        <h3>Your beam</h3>
+        <span id="setupSummary"></span>
+        <button id="setupToggle" aria-expanded="false" aria-controls="setupBody">Edit</button>
+      </div>
+      <div class="setup-body" id="setupBody">
+        <div class="group" id="lenGroup">
+          <span class="glabel">Beam length, L
+            <abbr class="hint" title="How far the beam sticks out of the wall, from the fixed end to the free end."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <div class="row">
+            <input id="lenSlider" type="range" min="0.1" max="10" step="0.05" value="1" aria-label="Beam length">
+            <span class="inbox"><input id="lenInput" type="number" min="0.1" max="10" step="0.05" value="1" aria-label="Beam length in metres"><em data-unit="length">m</em></span>
+          </div>
+        </div>
+        <div class="group" id="matGroup">
+          <div class="material-row">
+          <span class="glabel"><label for="matSelect">Material</label>
+            <abbr class="hint" title="What the beam is made of. Each material has a stiffness E (Young's modulus): the higher E is, the less the beam bends."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <select id="matSelect" aria-label="Material"></select>
+          </div>
+          <div class="material-value" aria-live="polite">
+            <span class="flabel">Young’s modulus, E</span>
+            <span class="inbox"><output id="materialEValue" aria-label="Young's modulus"></output><em id="materialEUnit"></em></span>
+          </div>
+        </div>
+        <div class="group" id="secGroup">
+          <span class="glabel">Cross-section
+            <abbr class="hint" title="The shape you would see if you sliced through the beam. Look at the free end of the beam to see it."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <select id="secSelect" aria-label="Cross-section"></select>
+          <div id="dims" class="dims" aria-label="Section size"></div>
+          <div class="group manual-inertia">
+            <span class="glabel"><label for="inertiaInput">Second moment of area, I</label>
+              <abbr class="hint" title="Calculated from the section dimensions by default. Enter a positive value in the displayed units to use your own I. Changing the section or its dimensions restores the calculated value. In Advanced mode, Use calculated I sets I(x) to this constant. Edit this value or I(x) to use your own inertia."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+            <span class="inbox"><input id="inertiaInput" type="number" min="0" step="any" aria-label="Second moment of area" placeholder="Calculated" disabled><em data-unit="inertia">m⁴</em></span>
+            <button id="calculatedInertiaBtn" type="button" class="ghost" disabled>Use calculated I</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tasksPromo" class="card promo">
+      <h3>🎯 Ready for a challenge?</h3>
+      <p>Short predict-and-try tasks guide you through this level's big idea.</p>
+      <button id="promoBtn" class="primary">Try the tasks</button>
+    </section>
+  </div>
+
+  <!-- ======================= Centre: the 3D view with its load controls ======================= -->
+  <div id="center">
+    <div id="view">
+      <div class="viewbar" id="viewbar" role="group" aria-label="Camera view">
+        <button data-view="iso" title="3D view from a corner: see the whole beam">Isometric</button>
+        <button data-view="front" title="Look at the beam from the front: best for seeing it bend">Front</button>
+        <button data-view="top" title="Look down on the beam from above">Top</button>
+        <button data-view="side" title="Look along the beam at the free end: see the cross-section">Side</button>
+        <label class="unit-picker" for="unitSelect">Units
+          <select id="unitSelect" aria-label="Unit system">
+            <option value="MKS">SI / MKS</option>
+            <option value="IPS">Imperial / IPS</option>
+            <option value="CGS">CGS</option>
+          </select>
+        </label>
+        <button id="textToggle" type="button" aria-label="Visualizer text" aria-pressed="true" title="Show or hide labels and annotations in the visualizer">Hide text</button>
+      </div>
+      <div id="scaleBadge" class="badge lpos"></div>
+      <div class="zoom-controls" role="group" aria-label="Visualizer zoom">
+        <button id="zoomOut" type="button" aria-label="Zoom out" title="Zoom out to see more of the bent beam" disabled>−</button>
+        <output id="zoomValue" aria-live="polite" aria-label="Visualizer zoom level">100%</output>
+        <button id="zoomIn" type="button" aria-label="Zoom in" title="Zoom in for a closer look" disabled>+</button>
+      </div>
+      <div id="devBadge" class="badge dev l67" hidden></div>
+      <div class="status">
+        <span id="warn" class="pill warn" role="alert"></span>
+        <span id="slender" class="pill l0"></span>
+        <span id="bigBend" class="pill warn lpos"></span>
+      </div>
+      <svg id="triad" aria-hidden="true"></svg>
+      <div class="note"></div>
+      <div class="cbar3d l7" id="cbar3d" aria-hidden="true"><b id="cbarTitle"></b><div class="ramp" id="cbarRamp"></div>
+        <div class="ends"><span id="cbarLo"></span><span id="cbarMid"></span><span id="cbarHi"></span></div></div>
+    </div>
+
+    <section id="loadbar" class="loadbar" aria-label="Loads">
+      <section id="advancedPanel" hidden aria-label="Advanced beam properties">
+        <div class="group">
+          <span class="glabel"><label for="inertiaExpr">I(x)</label>
+            <button type="button" class="hint" data-help="#inertiaHint" data-auto-close="true" aria-label="Help with moment of inertia I(x)" aria-controls="popover" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+          <span class="inbox"><input id="inertiaExpr" type="text" spellcheck="false" maxlength="300" aria-label="Moment of inertia as a function of length" aria-describedby="inertiaHint advancedNotation"><em data-unit="inertia">m⁴</em></span>
+        </div>
+        <div class="group">
+          <span class="glabel"><label for="weightExpr">w(x)</label>
+            <button type="button" class="hint" data-help="#weightHint" data-auto-close="true" aria-label="Help with weight distribution w(x)" aria-controls="popover" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+          <span class="inbox"><input id="weightExpr" type="text" spellcheck="false" maxlength="300" aria-label="Nonuniform weight distribution as a function of length" aria-describedby="weightHint advancedNotation"><em data-unit="dist_load">N/m</em></span>
+        </div>
+        <div id="advancedHelp" hidden>
+          <p id="inertiaHint">Moment of inertia I(x): example 3e-7*(1-0.5*x/L). Must stay positive. Controls bending stiffness and stress; the section drawing and area keep the chosen shape.</p>
+          <p id="weightHint">Weight / distributed load w(x): example 500*(1-x/L). Positive acts downward. Applies when a distributed load is selected.</p>
+          <p id="advancedNotation">x = 0 at the wall, x = L at the free end, in metres. Use x, L, pi, sin, cos, exp, sqrt, or where(x&lt;L/2, 500, 0). Powers: ^ or **.</p>
+        </div>
+      </section>
+      <span class="empty l0">No loads yet: you'll push the beam in Level 1.</span>
+      <div class="group lload" id="loadGroup" data-new="3">
+        <span class="glabel">Type of load
+          <abbr class="hint" title="What acts on the beam: a force at the free end, a load spread along the beam, and in Level 5 a twist or a pull/push at the free end, or everything together."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+        <select id="loadSelect" aria-label="Type of load"></select>
+      </div>
+      <div class="group l67" id="bigGroup">
+        <span class="glabel">Load size
+          <abbr class="hint" title="Everyday loads give tiny bends, so simple theory and the rod model agree. Large bends push the beam far enough for them to differ: the 3D view shows both shapes and how far apart their free ends are."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+        <div class="seg" id="bigPick" role="group" aria-label="Load size">
+          <button data-big="0">Everyday</button>
+          <button data-big="1">Large bends</button>
+        </div>
+      </div>
+      <div class="group" id="loadPick" hidden>
+        <span class="glabel">Adjust</span>
+        <div class="seg" id="loadPickBtns" role="group" aria-label="Which load to adjust"></div>
+      </div>
+      <div class="group lP" id="gP" data-new="1">
+        <span class="glabel">Force at the free end, P
+          <abbr class="hint" title="Drag the orange handle on the beam or use the slider. + pushes down, − pushes up."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+        <div class="row">
+          <input id="forceSlider" type="range" min="-1000" max="1000" step="10" value="300" aria-label="Force at the free end">
+          <span class="inbox"><input id="forceInput" type="number" min="-1000" max="1000" step="10" value="300" aria-label="Force in newtons"><em data-unit="force">N</em></span>
+        </div>
+      </div>
+      <div class="group lW" id="gW" data-new="2">
+        <span class="glabel">Distributed load, w
+          <abbr class="hint" title="Drag the orange bar above the beam or use the slider. w is the load per unit length in the selected units: + pushes down, − pushes up."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+        <div class="row">
+          <input id="udlSlider" type="range" min="-2000" max="2000" step="10" value="500" aria-label="Load per metre">
+          <span class="inbox"><input id="udlInput" type="number" min="-2000" max="2000" step="10" value="500" aria-label="Load per metre in newtons per metre"><em data-unit="dist_load">N/m</em></span>
+          <span class="small" id="totalOut"></span>
+        </div>
+      </div>
+      <div class="group lM" id="gM" data-new="5">
+        <span class="glabel">Moment at the free end, M₀
+          <abbr class="hint" title="A twist applied at the free end. + turns it counter-clockwise (bends the tip up), − clockwise."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+        <div class="row">
+          <input id="momSlider" type="range" min="-1" max="1" step="0.01" value="0" aria-label="End moment">
+          <span class="inbox"><input id="momInput" type="number" step="1" value="0" aria-label="End moment in newton metres"><em data-unit="moment">N·m</em></span>
+        </div>
+      </div>
+      <div class="group lF" id="gF" data-new="5">
+        <span class="glabel">Axial force at the free end, F
+          <abbr class="hint" title="A force along the beam at the free end. + pulls it (tension), − pushes it (compression)."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+        <div class="row">
+          <input id="axSlider" type="range" min="-1" max="1" step="0.01" value="0" aria-label="Axial force">
+          <span class="inbox"><input id="axInput" type="number" step="1" value="0" aria-label="Axial force in newtons"><em data-unit="force">N</em></span>
+        </div>
+      </div>
+      <div id="pointControls" class="pointctl lcut">
+        <div class="group" id="cutGroup" data-new="3">
+          <span class="glabel"><span class="l3">Cut position</span><span class="l6">Along the beam, x</span>
+            <abbr class="hint" title="Drag the teal handle on the cut, or use this slider to choose the position along the beam."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <div class="row">
+            <input id="cutSlider" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Position along the beam">
+            <span id="cutX" class="small"></span>
+          </div>
+        </div>
+        <div class="group l6" id="yGroup" data-new="6">
+          <span class="glabel">Height in the section, y</span>
+          <input id="ySlider" type="range" min="-1" max="1" step="0.02" value="1" aria-label="Point height in the section">
+        </div>
+        <div class="group l6" id="thGroup" data-new="6">
+          <span class="glabel">Element angle, θ</span>
+          <input id="thSlider" type="range" min="-90" max="90" step="1" value="0" aria-label="Element angle in degrees">
+        </div>
+      </div>
+      <label class="check lpos notrod not67"><input type="checkbox" id="trueScale"> Real size</label>
+    </section>
+  </div>
+
+  <!-- ======================= Right: the result and one plot at a time ======================= -->
+  <div id="right">
+    <section id="documentationPanel" class="card" hidden aria-labelledby="documentationTitle">
+      <div class="documentation-head">
+        <h2 id="documentationTitle">App documentation</h2>
+        <button id="closeDocumentation" class="ghost" type="button" aria-label="Close documentation">✕ Close</button>
+      </div>
+      <div class="documentation-body" tabindex="0" aria-label="App documentation content">
+        <h3>Getting started</h3>
+        <p>Use <b>Theme</b> beside Beam Explorer to choose one of the eight desktop-app color presets. Your choice is remembered. Advanced mode darkens the controls beneath the visualizer and keeps the selected theme elsewhere.</p>
+        <p>Beam Explorer shows a cantilever: a beam held at the wall and free at the other end. Choose a numbered step at the top, change the beam or its loads, and watch the shape and results update.</p>
+        <p>This guide stays open while you explore. Close it to return to the result cards and plots.</p>
+
+        <h3>Choose your step</h3>
+        <ul>
+          <li><b>0 · Meet the beam:</b> choose length, material and cross-section. The cross-section panel shows area A and moment of inertia I; there are no loads yet.</li>
+          <li><b>1 · Push the tip:</b> apply a force P at the free end and see its deflection.</li>
+          <li><b>2 · Spread the load:</b> apply a distributed load w along the beam.</li>
+          <li><b>3 · Look inside:</b> move the cut to inspect shear force, bending moment and deflection.</li>
+          <li><b>4 · Big bends:</b> compare simple linear theory with the nonlinear rod model.</li>
+          <li><b>5 · More loads:</b> add an end moment, axial force or combined loads.</li>
+          <li><b>6 · Stress at a point:</b> use the x, y and θ sliders below the visualizer to choose a point and angle, then inspect Mohr's circle, the stress element and stresses through the depth. Compared theories appear side by side.</li>
+          <li><b>7 · Stress contours:</b> explore normal, shear and von Mises stress over the beam.</li>
+        </ul>
+
+        <h3>Set up your beam</h3>
+        <p>Open <b>Your beam</b> to change its length, material and section dimensions. The material sets Young's modulus E; a larger E means a stiffer material. The cross-section sets area A and moment of inertia I; a larger I increases resistance to bending.</p>
+
+        <h3>Use the visualizer and load controls</h3>
+        <p>Choose Isometric, Front, Top or Side to change the camera. Use the sliders and number fields below the visualizer, or drag the orange handles on the beam. In steps with several load types, choose <b>Type of load</b>; for combined loads, use <b>Adjust</b> when shown.</p>
+        <p>The scale badge tells you whether the bend is magnified or drawn at true scale. Use <b>Hide text / Show text</b> beside Units to toggle visualizer labels and annotations. Click a comment icon to read its note for five seconds.</p>
+
+        <h3>Units and directions</h3>
+        <p>Choose Units beside the camera view buttons: SI / MKS (m, N, Pa), Imperial / IPS (in, lbf, psi), or CGS (cm, dyne, dyne/cm²). Values convert while the physical beam and loads stay the same. SI deflections use mm; Imperial and CGS use in and cm. Check each plot's axis labels. Positive P and w act downward; downward deflection is negative. Positive end moment turns counter-clockwise, and positive axial force pulls the beam.</p>
+
+        <h3>Read and compare results</h3>
+        <p>Select a plot tab to change the result shown, and use ⤢ to enlarge it. Move the pointer over a plot for values. Simple theory assumes small bends. The rod model follows the bent shape and applies loads in the rod's own frame. The stress steps show both simple theory and the rod model; <b>Load size</b> switches between everyday loads and large bends.</p>
+
+        <h3>Advanced configuration</h3>
+        <p>Click <b>Advanced</b> to use the dark theme and enter I(x) and w(x) above the load controls. Here x = 0 is the wall and x = L is the free end, in the selected length unit. Click the note icon beside either field for its explanation.</p>
+        <p>In SI units, for example, <code>3e-7*(1-0.5*x/L)</code> reduces I toward the tip, and <code>500*(1-x/L)</code> gives a triangular distributed load. I(x) must stay positive and finite. Select a distributed or combined load for w(x) to act; step 2 uses it automatically.</p>
+        <p>Expressions accept x, L, pi, e, arithmetic, ^ or ** for powers, and functions including sin, cos, tan, exp, log, sqrt, abs, where, minimum and maximum. Example: <code>where(x&lt;L/2, 500, 0)</code>.</p>
+        <p>The section drawing and area retain the selected shape. I(x) changes stiffness and stress calculations; it does not draw a tapered solid. Invalid inputs show a message and keep the last successful result.</p>
+
+        <h3>Tasks, Undo and Reset</h3>
+        <p><b>Help → Explore</b> opens all levels for free exploration. <b>Help → Challenge</b> starts a fresh run at Level 0 with tasks open. Tasks are marked complete when you perform the requested action or answer correctly. Click <b>Next</b> to continue, and <b>Finish level</b> after the last task to open the next level. Challenge progress resumes after a reload; choosing Challenge again starts a new run.</p>
+        <p>Open <b>Tasks</b> for guided predictions and experiments. <b>Undo</b> (Ctrl/Cmd+Z outside a text field) restores your previous choices. <b>Reset</b> restores the example beam and basic mode. Use <b>Help</b> to reopen the tour or this documentation.</p>
+      </div>
+    </section>
+    <section id="resultCard" class="card result">
+      <div class="rlabel" id="resultLabel"></div>
+      <div class="rvalue" id="resultValue">–</div>
+      <div class="rsub" id="resultSub"></div>
+    </section>
+
+    <section class="card plots" id="plotsCard">
+      <div class="plots-tools">
+      <div class="plots-head">
+        <div class="tabs" id="plotTabs" role="tablist" aria-label="Plots"></div>
+        <button id="plotExpand" title="Enlarge the plot" aria-label="Enlarge the plot" aria-pressed="false">⤢</button>
+      </div>
+      <p class="l67" id="bigNote" hidden title="Use large bends to compare the two models, not to design a beam.">⚠ Large bends: stresses far above what real materials take (steel yields ≈ 250 MPa).</p>
+      </div>
+      <div id="plotsBody">
+        <div id="secCard" class="panel not3 notrod not67">
+          <h3 id="secTitle">Cross-section</h3>
+          <svg id="secSvg" role="img" aria-label="Cross-section preview"></svg>
+          <dl id="sectionDimensionLegend" aria-label="Section dimension symbols"></dl>
+          <dl class="props">
+            <dt>Area, A</dt><dd id="areaOut"></dd>
+            <dt>Second moment of area, I
+              <abbr class="hint" title="I measures how well the shape resists bending. Bigger I → the beam bends less. Tall, deep shapes have a big I."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></dt>
+            <dd id="inertiaOut"></dd>
+          </dl>
+        </div>
+        <div id="plotCard" class="panel lpos not3 notrod not67">
+          <p class="sub">How far each point moves when the beam is loaded.</p>
+          <svg id="plotSvg" role="img" aria-label="Deflection along the beam"></svg>
+          <div class="plot-hint l0">No force yet, so the beam stays straight.<br>
+            In <b>Level 1</b> you'll push the free end and this line will bend.</div>
+          <div class="plot-tip" id="plotTip"></div>
+        </div>
+        <div id="diagCard" class="panel l3">
+          <p class="sub" id="cutOut" hidden></p>
+          <div class="diag" id="pSfd">
+            <div class="dlabel"><span class="sw" style="background: var(--shear)"></span>Shear force diagram (SFD) <span class="unit">V, in N</span></div>
+            <svg id="sfdSvg" role="img" aria-label="Shear force diagram"></svg>
+          </div>
+          <div class="diag" id="pBmd">
+            <div class="dlabel"><span class="sw" style="background: var(--moment)"></span>Bending moment diagram (BMD) <span class="unit">M, in N·m</span></div>
+            <svg id="bmdSvg" role="img" aria-label="Bending moment diagram"></svg>
+          </div>
+          <div class="diag" id="pDef">
+            <div class="dlabel"><span class="sw" style="background: var(--deflect)"></span>Deflection <span class="unit">δ, in mm</span></div>
+            <svg id="defSvg" role="img" aria-label="Deflection along the beam"></svg>
+          </div>
+          <div class="plot-tip" id="diagTip"></div>
+        </div>
+        <div id="mohrCard" class="panel l6">
+          <div class="diag" id="pMohr">
+            <div class="mlegend" aria-hidden="true">
+              <span><svg viewBox="-7 -7 14 14"><circle r="5" fill="#d32f2f"/></svg>(σx, τxy)</span>
+              <span><svg viewBox="-7 -7 14 14"><circle r="5" fill="#2e9d4a"/></svg>(σy, −τxy)</span>
+              <span><svg viewBox="-7 -7 14 14"><rect x="-5" y="-5" width="10" height="10" fill="#c2185b"/></svg>σ1</span>
+              <span><svg viewBox="-7 -7 14 14"><rect x="-5" y="-5" width="10" height="10" fill="#00acc1"/></svg>σ2</span>
+              <span><svg viewBox="-7 -7 14 14"><path d="M-5-5L5 5M5-5L-5 5" stroke="#111" stroke-width="2.5"/></svg>θ state</span>
+              <span><svg viewBox="-7 -7 14 14"><path d="M-6 0H6" stroke="#7a3db8" stroke-width="2.5"/></svg>2θ arc</span>
+            </div>
+          <div class="pair">
+            <div class="mview" data-model="lin"><div class="vhead"><span class="tagm">Simple theory</span></div>
+              <svg id="mohrSvg" role="img" aria-label="Mohr's circle: simple theory"></svg>
+              <dl class="mout" id="moutLin"></dl></div>
+            <div class="mview" data-model="rod"><div class="vhead"><span class="tagm">Rod model</span></div>
+              <svg id="mohrRodSvg" role="img" aria-label="Mohr's circle: rod model"></svg>
+              <dl class="mout" id="moutRod"></dl><div class="vmsg" hidden></div></div>
+          </div></div>
+          <div class="diag" id="pElem"><div class="pair">
+            <div class="mview" data-model="lin"><div class="vhead"><span class="tagm">Simple theory</span></div>
+              <svg id="elemSvg" role="img" aria-label="Stress element: simple theory"></svg></div>
+            <div class="mview" data-model="rod"><div class="vhead"><span class="tagm">Rod model</span></div>
+              <svg id="elemRodSvg" role="img" aria-label="Stress element: rod model"></svg><div class="vmsg" hidden></div></div>
+          </div></div>
+          <div class="diag" id="pDepth"><div class="pair">
+            <div class="mview" data-model="lin"><div class="vhead"><span class="tagm">Simple theory</span></div>
+              <svg id="depthSvg" role="img" aria-label="Stress through the depth: simple theory"></svg></div>
+            <div class="mview" data-model="rod"><div class="vhead"><span class="tagm">Rod model</span></div>
+              <svg id="depthRodSvg" role="img" aria-label="Stress through the depth: rod model"></svg><div class="vmsg" hidden></div></div>
+          </div></div>
+        </div>
+        <div id="mapCard" class="panel l7">
+          <p class="sub" id="mapNote"></p>
+          <div class="diag" id="pMap"><div class="pair">
+            <div class="mview" data-model="lin"><div class="vhead"><span class="tagm">Simple theory</span><span class="where" id="mapWhereLin"></span></div>
+              <svg id="mapSvg" role="img" aria-label="Stress contour map: simple theory"></svg></div>
+            <div class="mview" data-model="rod"><div class="vhead"><span class="tagm">Rod model</span><span class="where" id="mapWhereRod"></span></div>
+              <svg id="mapRodSvg" role="img" aria-label="Stress contour map: rod model"></svg><div class="vmsg" hidden></div></div>
+          </div></div>
+          <div class="plot-tip" id="mapTip"></div>
+        </div>
+        <div id="rodCard" class="panel lrod">
+          <div class="legend">
+            <span><i style="border-color: var(--rod)"></i>Rod model (big bends)</span>
+            <span><i class="dash" style="border-color: var(--lin)"></i>Simple theory</span>
+          </div>
+          <p class="sub" id="rodOut" aria-label="Maximum magnitudes and locations for the selected plot"></p>
+          <div class="diag" id="pShape">
+            <div class="dlabel">Bent shape <span class="unit">height, in m</span></div>
+            <svg id="rdefSvg" role="img" aria-label="Bent shape: rod model and simple theory"></svg>
+          </div>
+          <div class="diag" id="pRbmd">
+            <div class="dlabel">Bending moment <span class="unit" id="rbmdUnit">M, in N·m</span></div>
+            <svg id="rbmdSvg" role="img" aria-label="Bending moment: rod model and simple theory"></svg>
+          </div>
+          <div class="diag" id="pRsfd">
+            <div class="dlabel">Shear force <span class="unit" id="rsfdUnit">V, in N</span>
+              <label class="switch" title="Show which way the shear force pushes along the beam">
+                <input type="checkbox" id="shearDirToggle" checked><span class="track" aria-hidden="true"></span>Show direction</label></div>
+            <p class="dirnote" id="shearDirNote">Arrows show the shear force on the free-end side of each cut (↑ = held up).
+              Simple theory: always vertical. Rod model: across the bent rod.</p>
+            <svg id="rsfdSvg" role="img" aria-label="Shear force: rod model and simple theory"></svg>
+          </div>
+          <div class="diag lF" id="pRax">
+            <div class="dlabel">Axial force <span class="unit" id="raxUnit">N, in N (+ pull)</span></div>
+            <svg id="raxSvg" role="img" aria-label="Axial force: rod model and simple theory"></svg>
+          </div>
+          <div class="plot-tip" id="rodTip"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- ======================= Overlays ======================= -->
+<div id="welcome" class="overlay" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+    <svg width="56" height="56" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="3" y="5" width="5" height="22" rx="1.5" fill="#2f7d7e"/>
+      <path d="M8 13 C 16 13, 22 15, 28 20" stroke="#3f6aa6" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M27 4v8" stroke="#e0822f" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M24.3 9.5l2.7 3 2.7-3" fill="none" stroke="#e0822f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h2 id="welcomeTitle" style="margin-top: 12px">Learn how beams bend</h2>
+    <p class="lead">Explore a cantilever (a beam fixed at one end, like a diving board) through steps 0–7. Start by finding your way around; guided tasks and documentation are there whenever you want them.</p>
+    <div class="steps3 help-options">
+      <button id="skipTour" class="help-option" type="button"><span class="ico" aria-hidden="true">🧭</span><b>Explore</b>all levels open</button>
+      <button id="challengeBtn" class="help-option" type="button" aria-controls="lesson"><span class="ico" aria-hidden="true">🎯</span><b>Challenge</b>start at 0; unlock each next level</button>
+      <button id="openDocumentation" class="help-option" type="button" aria-controls="documentationPanel"><span class="ico" aria-hidden="true">📖</span><b>Documentation</b>read the app guide</button>
+      <button id="startBtn" class="help-option" type="button"><span class="ico" aria-hidden="true">👣</span><b>Show me around</b>take the guided tour</button>
+    </div>
+  </div>
+</div>
+
+<div id="recap" class="overlay" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="recapTitle">
+    <div class="done-mark" aria-hidden="true">✓</div>
+    <h2 id="recapTitle"></h2>
+    <p class="lead">What you found out:</p>
+    <ul id="recapList"></ul>
+    <div class="btns">
+      <button id="recapStay" class="ghost">Stay here</button>
+      <button id="recapNext" class="primary"></button>
+    </div>
+  </div>
+</div>
+
+<div id="plotShade" hidden></div>
+<div id="coachBlock" hidden></div>
+<div id="coachHole" hidden></div>
+<div id="coachCard" role="dialog" aria-live="polite" hidden>
+  <span class="kicker">Quick tour</span>
+  <h3 id="coachTitle"></h3>
+  <p id="coachText"></p>
+  <div class="btns"><span class="count" id="coachCount"></span>
+    <button id="coachSkip" class="ghost">Skip</button><button id="coachNext" class="primary">Next</button></div>
+</div>
+
+<div id="popover" class="popover" role="tooltip" hidden></div>
+<div id="srLive" class="sr-only" aria-live="polite"></div>
+
+<div id="serverMsg" class="server-msg" hidden>
+  <div class="dialog">
+    <h2>The browser calculation worker could not start</h2>
+    <p class="lead">Open this app through a static web server so your browser can load its worker. From the <b>Purely_browser_app</b> folder, run:</p>
+    <p style="margin: 16px 0"><code>python3 -m http.server 8001</code></p>
+    <p class="lead">Visit <code>http://localhost:8001</code>. Calculations run entirely in your browser. This page will retry automatically.</p>
+  </div>
+</div>
+
+<!-- The longer learning text is switched off for now; app.js still fills these in. -->
+<div id="bottom" hidden>
+  <div id="headline"></div>
+  <span id="matOut"></span>
+  <section id="learn"><button id="learnToggle">hide</button><div id="learnContent"></div></section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="learning_progress.js"></script>
+<script src="themes.js"></script>
+<script src="worker_client.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

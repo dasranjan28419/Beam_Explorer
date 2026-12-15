@@ -1,0 +1,19 @@
+{
+  "valid_cases": 429,
+  "rejected_cases": 58,
+  "numbers_compared": 2277401,
+  "total_cases": 487,
+  "max_scaled_difference": {
+    "regular": 9.930881067768333e-06,
+    "field": 1.3777900248002205e-05
+  },
+  "failures": 0,
+  "seconds": 6.33,
+  "tolerance": {
+    "curves_relative": 1.1e-05,
+    "stress_fields_relative": 0.00011,
+    "near_zero_array_relative": 1e-10,
+    "absolute_floor": 1e-14
+  },
+  "original_files_verified_unchanged": 24
+}
