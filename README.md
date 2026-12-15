@@ -1,5 +1,7 @@
 # Beam Explorer
 
+**[Open Beam Explorer](https://dasranjan28419.github.io/Beam_Explorer/)**
+
 An interactive cantilever beam explorer for learning how geometry, material,
 and loading affect deformation, internal forces, and stress. Calculations run
 entirely in JavaScript inside a Web Worker, keeping the interface responsive.
