@@ -456,6 +456,7 @@
   #mohrCard .mview + .mview { border-top: 0; padding-top: 0; }
   #mohrCard .pair.compare .mview + .mview { border-top: 0; padding-top: 0; border-left: 0; padding-left: 0; }
   /* Levels 6-7: which model the stresses come from, and the two stacked views when comparing */
+  body:not([data-level="5"]):not([data-level="6"]):not([data-level="7"]) .l567 { display: none !important; }
   body:not([data-level="6"]):not([data-level="7"]) .l67 { display: none !important; }
   .pair { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
   .mview { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -742,6 +743,20 @@
   #sectionDimensionLegend > div { display: flex; gap: 5px; align-items: baseline; }
   #sectionDimensionLegend dt { font-weight: 700; color: var(--dim); }
   #sectionDimensionLegend dd { margin: 0; }
+  #reportWorkspace { box-sizing: border-box; width: calc(100vw - 24px); height: calc(100dvh - 24px);
+    max-width: none; max-height: none; margin: auto; padding: 20px; border: 1px solid var(--line);
+    border-radius: 16px; background: var(--surface); color: var(--ink); overflow: hidden; }
+  #reportWorkspace[open] { display: flex; flex-direction: column; gap: 12px; }
+  #reportWorkspace::backdrop { background: rgba(15, 25, 35, .65); backdrop-filter: blur(2px); }
+  .report-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .report-toolbar h2 { margin: 0; }
+  .report-toolbar p { margin: 4px 0 0; }
+  .report-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  #reportLoading:not([hidden]) { display: flex; align-items: center; gap: 12px; }
+  #reportLoading progress { flex: 1; height: 14px; accent-color: var(--accent); }
+  #reportElapsed { font-variant-numeric: tabular-nums; }
+  #reportPreview { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--line); border-radius: 8px; background: white; }
+  #reportWorkspace [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -777,7 +792,7 @@
     <button class="chip" data-level="5" title="Level 5 · More loads"><b>5</b><span class="nm">More loads</span></button>
     <button class="chip" data-level="6" title="Level 6 · Mohr's circle"><b>6</b><span class="nm">Mohr's circle</span></button>
     <button class="chip" data-level="7" title="Level 7 · Stress contours"><b>7</b><span class="nm">Stress contours</span></button>
-    <span class="chip" title="Coming later: Engineer mode (units, export, AI assistant)"><b>8</b><span class="nm">Engineer mode</span></span>
+    <button class="chip" id="reportLevel" aria-controls="reportWorkspace" aria-expanded="false" title="Lesson 8 · Report for the current beam and loads"><b>8</b><span class="nm">Create report</span></button>
   </nav>
   <div class="actions">
     <button id="advancedBtn" aria-pressed="false" aria-controls="advancedPanel" title="Switch between basic and advanced spatial properties">Advanced</button>
@@ -788,6 +803,22 @@
   </div>
 </header>
 
+<dialog id="reportWorkspace" aria-labelledby="reportTitle">
+  <div class="report-toolbar">
+    <div><h2 id="reportTitle">Lesson 8 · Analysis report</h2><p>Report for the current beam and loads.</p></div>
+    <div class="report-actions">
+      <button id="createReport">Generate report</button>
+      <button id="printReport" hidden>Print / Save as PDF</button>
+      <button id="closeReport" class="ghost" aria-label="Close report">✕ Close</button>
+    </div>
+  </div>
+  <div id="reportLoading" hidden>
+    <progress aria-label="Generating report"></progress>
+    <span id="reportElapsed">0 seconds elapsed</span>
+  </div>
+  <p id="reportStatus" role="status">Choose Generate report to begin.</p>
+  <iframe id="reportPreview" title="Beam analysis report" hidden></iframe>
+</dialog>
 <main id="app">
   <!-- ======================= Left: lesson and beam set-up ======================= -->
   <div id="left">
@@ -924,12 +955,12 @@
       <span class="empty l0">No loads yet: you'll push the beam in Level 1.</span>
       <div class="group lload" id="loadGroup" data-new="3">
         <span class="glabel">Type of load
-          <abbr class="hint" title="What acts on the beam: a force at the free end, a load spread along the beam, and in Level 5 a twist or a pull/push at the free end, or everything together."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <abbr class="hint" title="What acts on the beam: a force at the free end, a load spread along the beam, and in Levels 5–7 an end moment or a pull/push at the free end, or everything together."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
         <select id="loadSelect" aria-label="Type of load"></select>
       </div>
-      <div class="group l67" id="bigGroup">
+      <div class="group l567" id="bigGroup">
         <span class="glabel">Load size
-          <abbr class="hint" title="Everyday loads give tiny bends, so simple theory and the rod model agree. Large bends push the beam far enough for them to differ: the 3D view shows both shapes and how far apart their free ends are."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <abbr class="hint" title="Everyday loads give tiny bends, so simple theory and the rod model agree. Large bends push the beam far enough for them to differ: the 3D view shows both shapes and how far apart their free ends are. Sections 5–7 share the same load type, size and values."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
         <div class="seg" id="bigPick" role="group" aria-label="Load size">
           <button data-big="0">Everyday</button>
           <button data-big="1">Large bends</button>
@@ -941,7 +972,7 @@
       </div>
       <div class="group lP" id="gP" data-new="1">
         <span class="glabel">Force at the free end, P
-          <abbr class="hint" title="Drag the orange handle on the beam or use the slider. + pushes down, − pushes up."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <abbr class="hint" title="Drag the orange handle on the beam or use the slider or number field. Positive values push down; negative values push up."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
         <div class="row">
           <input id="forceSlider" type="range" min="-1000" max="1000" step="10" value="300" aria-label="Force at the free end">
           <span class="inbox"><input id="forceInput" type="number" min="-1000" max="1000" step="10" value="300" aria-label="Force in newtons"><em data-unit="force">N</em></span>
@@ -949,7 +980,7 @@
       </div>
       <div class="group lW" id="gW" data-new="2">
         <span class="glabel">Distributed load, w
-          <abbr class="hint" title="Drag the orange bar above the beam or use the slider. w is the load per unit length in the selected units: + pushes down, − pushes up."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <abbr class="hint" title="Drag the orange bar above the beam or use the slider or number field. w is the load per unit length in the selected units. Positive values push down; negative values push up."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
         <div class="row">
           <input id="udlSlider" type="range" min="-2000" max="2000" step="10" value="500" aria-label="Load per metre">
           <span class="inbox"><input id="udlInput" type="number" min="-2000" max="2000" step="10" value="500" aria-label="Load per metre in newtons per metre"><em data-unit="dist_load">N/m</em></span>
@@ -958,7 +989,7 @@
       </div>
       <div class="group lM" id="gM" data-new="5">
         <span class="glabel">Moment at the free end, M₀
-          <abbr class="hint" title="A twist applied at the free end. + turns it counter-clockwise (bends the tip up), − clockwise."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <abbr class="hint" title="A bending moment applied at the free end. Use the slider or number field. Positive values turn it counter-clockwise (bend the tip up); negative values turn it clockwise."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
         <div class="row">
           <input id="momSlider" type="range" min="-1" max="1" step="0.01" value="0" aria-label="End moment">
           <span class="inbox"><input id="momInput" type="number" step="1" value="0" aria-label="End moment in newton metres"><em data-unit="moment">N·m</em></span>
@@ -966,7 +997,7 @@
       </div>
       <div class="group lF" id="gF" data-new="5">
         <span class="glabel">Axial force at the free end, F
-          <abbr class="hint" title="A force along the beam at the free end. + pulls it (tension), − pushes it (compression)."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <abbr class="hint" title="A force along the beam at the free end. Use the slider or number field. Positive values pull it (tension); negative values push it (compression)."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
         <div class="row">
           <input id="axSlider" type="range" min="-1" max="1" step="0.01" value="0" aria-label="Axial force">
           <span class="inbox"><input id="axInput" type="number" step="1" value="0" aria-label="Axial force in newtons"><em data-unit="force">N</em></span>
@@ -974,23 +1005,22 @@
       </div>
       <div id="pointControls" class="pointctl lcut">
         <div class="group" id="cutGroup" data-new="3">
-          <span class="glabel"><span class="l3">Cut position</span><span class="l6">Along the beam, x</span>
-            <abbr class="hint" title="Drag the teal handle on the cut, or use this slider to choose the position along the beam."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr></span>
+          <span class="glabel"><span class="l3">Cut position</span><span class="l6">Along the beam</span>
+            <abbr class="hint" title="Drag the teal handle on the cut, or use this slider to choose the position along the beam."><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6Z M14 3v5h4 M9 12h6 M9 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></abbr> <output id="cutX" class="small"></output></span>
           <div class="row">
             <input id="cutSlider" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Position along the beam">
-            <span id="cutX" class="small"></span>
           </div>
         </div>
         <div class="group l6" id="yGroup" data-new="6">
-          <span class="glabel">Height in the section, y</span>
+          <span class="glabel">Height in the section, y = <output id="heightValue"></output></span>
           <input id="ySlider" type="range" min="-1" max="1" step="0.02" value="1" aria-label="Point height in the section">
         </div>
         <div class="group l6" id="thGroup" data-new="6">
-          <span class="glabel">Element angle, θ</span>
+          <span class="glabel">Element angle, θ = <output id="thetaValue">0°</output></span>
           <input id="thSlider" type="range" min="-90" max="90" step="1" value="0" aria-label="Element angle in degrees">
         </div>
       </div>
-      <label class="check lpos notrod not67"><input type="checkbox" id="trueScale"> Real size</label>
+      <label class="check lpos notrod not67"><input type="checkbox" id="trueScale"> True scale</label>
     </section>
   </div>
 
@@ -1004,7 +1034,7 @@
       <div class="documentation-body" tabindex="0" aria-label="App documentation content">
         <h3>Getting started</h3>
         <p>Use <b>Theme</b> beside Beam Explorer to choose one of the eight desktop-app color presets. Your choice is remembered. Advanced mode darkens the controls beneath the visualizer and keeps the selected theme elsewhere.</p>
-        <p>Beam Explorer shows a cantilever: a beam held at the wall and free at the other end. Choose a numbered step at the top, change the beam or its loads, and watch the shape and results update.</p>
+        <p>Beam Explorer shows a cantilever: a beam held at the wall and free at the other end. Choose a numbered step at the top, change the beam or its loads, and watch the shape and results update. Sections 5–7 share the same load type, load size and values, so you can compare results for identical loading. Switching steps preserves your beam setup, load choices and selected plots; Reset restores the example.</p>
         <p>This guide stays open while you explore. Close it to return to the result cards and plots.</p>
 
         <h3>Choose your step</h3>
@@ -1015,8 +1045,9 @@
           <li><b>3 · Look inside:</b> move the cut to inspect shear force, bending moment and deflection.</li>
           <li><b>4 · Big bends:</b> compare simple linear theory with the nonlinear rod model.</li>
           <li><b>5 · More loads:</b> add an end moment, axial force or combined loads.</li>
-          <li><b>6 · Stress at a point:</b> use the x, y and θ sliders below the visualizer to choose a point and angle, then inspect Mohr's circle, the stress element and stresses through the depth. Compared theories appear side by side.</li>
-          <li><b>7 · Stress contours:</b> explore normal, shear and von Mises stress over the beam.</li>
+          <li><b>6 · Stress at a point:</b> use the x, y and θ sliders below the visualizer to choose a point and angle, then inspect Mohr's circle, the stress element and stresses along section height. Compared theories appear side by side. The 3D view shows the rod model as solid and simple theory as shaded, at true scale.</li>
+          <li><b>7 · Stress contours:</b> explore normal, shear and von Mises stress over the solid rod model. The shaded beam shows simple theory.</li>
+          <li><b>8 · Create report:</b> open the report window, then choose Generate report. When it is ready, use Print / Save as PDF at the top right.</li>
         </ul>
 
         <h3>Set up your beam</h3>
@@ -1024,7 +1055,7 @@
 
         <h3>Use the visualizer and load controls</h3>
         <p>Choose Isometric, Front, Top or Side to change the camera. Use the sliders and number fields below the visualizer, or drag the orange handles on the beam. In steps with several load types, choose <b>Type of load</b>; for combined loads, use <b>Adjust</b> when shown.</p>
-        <p>The scale badge tells you whether the bend is magnified or drawn at true scale. Use <b>Hide text / Show text</b> beside Units to toggle visualizer labels and annotations. Click a comment icon to read its note for five seconds.</p>
+        <p>The scale badge tells you whether the bend is magnified or drawn at true scale. In Levels 1–3, select True scale to show the physical bend. Use <b>Hide text / Show text</b> beside Units to toggle visualizer labels and annotations. Click a comment icon to read its note for five seconds.</p>
 
         <h3>Units and directions</h3>
         <p>Choose Units beside the camera view buttons: SI / MKS (m, N, Pa), Imperial / IPS (in, lbf, psi), or CGS (cm, dyne, dyne/cm²). Values convert while the physical beam and loads stay the same. SI deflections use mm; Imperial and CGS use in and cm. Check each plot's axis labels. Positive P and w act downward; downward deflection is negative. Positive end moment turns counter-clockwise, and positive axial force pulls the beam.</p>
@@ -1149,9 +1180,9 @@
           </div>
           <div class="diag" id="pRsfd">
             <div class="dlabel">Shear force <span class="unit" id="rsfdUnit">V, in N</span>
-              <label class="switch" title="Show which way the shear force pushes along the beam">
+              <label class="switch" title="Show shear direction arrows on the 3D beam">
                 <input type="checkbox" id="shearDirToggle" checked><span class="track" aria-hidden="true"></span>Show direction</label></div>
-            <p class="dirnote" id="shearDirNote">Arrows show the shear force on the free-end side of each cut (↑ = held up).
+            <p class="dirnote" id="shearDirNote">Arrows on the 3D beam show shear direction on the free-end side of each cut (↑ = held up). Arrow lengths are illustrative.
               Simple theory: always vertical. Rod model: across the bent rod.</p>
             <svg id="rsfdSvg" role="img" aria-label="Shear force: rod model and simple theory"></svg>
           </div>
@@ -1233,6 +1264,8 @@
 <script src="learning_progress.js"></script>
 <script src="themes.js"></script>
 <script src="worker_client.js"></script>
+<script src="report.js"></script>
+<script src="report_ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

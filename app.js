@@ -85,12 +85,11 @@
   // State: what the student has chosen. Results live in `res` (from the worker).
   // ---------------------------------------------------------------------------
   const DEFAULTS = { L: 1, section: 'circle', material: 'steel', P: 300, w: 500, M: 200, F: 20000 };
-  // Levels 4-5 keep each load as a fraction of its (beam-dependent) limit.
+  // Large-bend loads use beam-dependent limits; lessons 5–7 share one set.
   const DEFAULT_FRAC = () => ({
     4: { P: 0.5, w: 0.5, M: 0, F: 0 }, 5: { P: 0.4, w: 0.4, M: 0.4, F: -0.5 },
-    6: { P: 0.4, w: 0.4, M: 0.3, F: -0.3 }, 7: { P: 0.4, w: 0.4, M: 0.3, F: -0.3 },   // Levels 6-7, large bends
   });
-  const DEFAULT_LOADTYPE = () => ({ 3: 'point', 4: 'point', 5: 'point', 6: 'point', 7: 'point' });
+  const DEFAULT_LOADTYPE = () => ({ 3: 'point', 4: 'point', 5: 'point' });
   // Type of load menu for each level. Level 5 adds the end moment and the axial force.
   const LOAD_OPTIONS = {
     3: [['point', 'Point load at the free end'], ['udl', 'Uniformly distributed load (UDL)'], ['combined', 'Combined: point load + UDL']],
@@ -101,9 +100,10 @@
   LOAD_OPTIONS[6] = LOAD_OPTIONS[7] = LOAD_OPTIONS[5];
   const MAX_LEVEL = 7;
   const isRod = lv => lv === 4 || lv === 5;   // Levels 4-5 compare simple theory with the rod model
-  // Levels 6-7 with "Large bends": loads are a fraction of Level 5's beam-dependent limits.
-  const bigMode = lv => (lv === 6 || lv === 7) && !!state.big;
-  const fracLoads = lv => isRod(lv) || bigMode(lv);
+  const loadLevel = lv => lv >= 5 && lv <= 7 ? 5 : lv;
+  // Load type, size and magnitudes are common to lessons 5–7.
+  const bigMode = lv => lv >= 5 && lv <= 7 && !!state.big;
+  const fracLoads = lv => lv === 4 || bigMode(lv);
   const levelFromHash = () => {
     const m = location.hash.match(/level(\d)/);
     return m && +m[1] <= MAX_LEVEL ? +m[1] : 0;
@@ -113,14 +113,14 @@
   let good = null;     // the request that produced `res`
   const state = {
     level: levelFromHash(), L: DEFAULTS.L, section: DEFAULTS.section, dims: {}, material: DEFAULTS.material,
-    P: DEFAULTS.P, w: DEFAULTS.w,        // Levels 1-3 and 6-7: newtons and N/m
-    M: DEFAULTS.M, F: DEFAULTS.F,        // Levels 6-7: end moment (N·m) and axial force (N)
+    P: DEFAULTS.P, w: DEFAULTS.w,        // Everyday loads: newtons and N/m
+    M: DEFAULTS.M, F: DEFAULTS.F,        // Everyday end moment (N·m) and axial force (N)
     ypt: 1, theta: 0,                    // Level 6: the point's height (−1 bottom … +1 top) and element angle
     units: 'MKS', iUnit: 'MKS', wUnit: 'MKS',
     advanced: false, iExpr: '', wExpr: '', manualI: null,
-    big: false,                          // Levels 6-7: everyday loads (false) or large bends (true)                       // Levels 6-7: stresses from 'lin' (simple theory), 'rod' or 'both' 
-    frac: DEFAULT_FRAC(),                // Levels 4-5: fraction of each load's limit
-    loadType: DEFAULT_LOADTYPE(),        // Levels 3-5: chosen type of load
+    big: true,                          // Shared load size in lessons 5–7
+    frac: DEFAULT_FRAC(),                // Level 4 and shared lessons 5–7 large-load fractions
+    loadType: DEFAULT_LOADTYPE(),        // Lessons 5–7 use the common entry at 5
     cut: 0.5, trueScale: false, view: 'iso', zoom: 1, showText: true,
   };
   const defaultDims = () => Object.fromEntries(
@@ -135,13 +135,13 @@
   function requestBody() {
     return {
       level: state.level, L: state.L, material: state.material, section: state.section,
-      dims: state.dims[state.section], load_type: state.loadType[state.level] || 'point',
+      dims: state.dims[state.section], load_type: state.loadType[loadLevel(state.level)] || 'point',
       P: state.P, w: state.w, M0: state.M, F: state.F, cut: state.cut, ypt: state.ypt, theta: state.theta,
       big: bigMode(state.level),
       advanced: state.advanced, i_expr: state.iExpr, w_expr: state.wExpr,
       i_expr_unit: state.iUnit, w_expr_unit: state.wUnit,
       I_override: state.manualI,
-      ...(fracLoads(state.level) ? (f => ({ p_frac: f.P, w_frac: f.w, m_frac: f.M, f_frac: f.F }))(state.frac[state.level]) : {}),
+      ...(fracLoads(state.level) ? (f => ({ p_frac: f.P, w_frac: f.w, m_frac: f.M, f_frac: f.F }))(state.frac[loadLevel(state.level)]) : {}),
     };
   }
   const net = { busy: false, queued: null };
@@ -163,6 +163,7 @@
         break;
       }
       showServerProblem(false);
+      if (net.queued) continue; // A newer input supersedes this result (including errors).
       if (reply.ok) onResult(data, req);
       else onInputError(data.error || 'Something went wrong.');
     }
@@ -189,6 +190,7 @@
   function onResult(data, req) {
     if (data.level !== state.level) return;
     const prev = res;
+    // Keep the beam, plots and values on one complete calculation snapshot.
     res = data;
     good = req;
     if (data.level === 6 && data.mohr?.theta === state.theta) {
@@ -214,37 +216,11 @@
       buildScene();
     } else {
       if (prev?.section.I !== data.section.I) drawSectionPreview();
-      animateTo(prev, data);
+      updateBend();
     }
   }
 
-  // Glide from the previous result to the new one (about 0.2 s), so a change of load feels
-  // physical: the beam swings and the numbers count. Skipped while dragging and for
-  // students who prefer reduced motion.
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let animToken = 0;
-  function blendRes(a, b, k) {
-    const mix = (x, y) => x + (y - x) * k;
-    const arrs = (A, B) => Object.fromEntries(Object.keys(B).map(key => [key, B[key].map((v, i) => mix(A[key][i], v))]));
-    const out = { ...b, P: mix(a.P, b.P), w: mix(a.w, b.w), M0: mix(a.M0 || 0, b.M0 || 0), F: mix(a.F || 0, b.F || 0) };
-    out.linear = arrs(a.linear, b.linear);
-    if (a.rod && b.rod) out.rod = arrs(a.rod, b.rod);
-    return out;
-  }
-  function animateTo(from, to) {
-    const same = from && from.linear && from.linear.x.length === to.linear.x.length && !!from.rod === !!to.rod;
-    if (reduceMotion || drag || !same) { res = to; updateBend(); return; }
-    const token = ++animToken, t0 = performance.now(), dur = 200;
-    const step = now => {
-      if (token !== animToken) return;
-      const k = Math.min(1, (now - t0) / dur), e = 1 - (1 - k) ** 3;
-      res = k < 1 ? blendRes(from, to, e) : to;
-      updateBend();
-      if (k < 1) requestAnimationFrame(step);
-    };
-    res = from;
-    requestAnimationFrame(step);
-  }
   const loadSign = () => (res.P + res.w >= 0 ? 1 : -1);
 
   // ---------------------------------------------------------------------------
@@ -264,7 +240,7 @@
   // Real bends in Levels 1-3 are tiny, so draw them magnified by a fixed, labelled factor
   // chosen so the largest load of the level bends the tip by about 30% of L. Level 4 is true scale.
   function drawScale() {
-    if (!res || isRod(res.level) || res.big || state.trueScale) return 1;
+    if (!res || isRod(res.level) || (res.level >= 6 && res.rod) || res.big || state.trueScale) return 1;
     const v = (0.3 * res.L) / res.ref.tip;
     return v <= 1 ? 1 : niceFloor(v);
   }
@@ -563,7 +539,11 @@
     model.add(cut.point, cut.elem, cut.elemAxis, cut.elemArc);
     model.add(cutGroup, cut.handle, cut.shearL, cut.shearR, cut.curlL, cut.curlR, cut.react, cut.curlWall);
 
+    const shearDirections = ['--lin', '--rod'].map(color =>
+      Array.from({ length: 9 }, () => makeArrow(vs, 0.55, css(color))));
+    shearDirections.flat().forEach(arrow => model.add(arrow));
     bend = {
+      shearDirections,
       geo: beamGeo, linGeo, base: Float32Array.from(beamGeo.attributes.position.array),
       edges, ghost, linBeam, linEdges, arrow, handle, udl, cut, sec, vs, endCurl, axialArrow,
       tip: new THREE.Vector3(L, 0, 0), mid: new THREE.Vector3(L / 2, 0, 0),
@@ -612,15 +592,15 @@
   const devBadge = $('#devBadge');
   // Bend the beam for the latest results and move the load arrows, handles and labels.
   function updateBend() {
-    if (!bend || !res) return;
+    // Controls change immediately on navigation; wait for results from that lesson.
+    if (!bend || !res || res.level !== state.level) return;
     const { sec, vs } = bend;
     const L = res.L, P = res.P, W = res.w, lv = res.level, s = drawScale();
     const linCentre = k => a => ({ x: a, y: linAt('deflection', a) * k, th: Math.atan(linAt('slope', a) * k) });
     // The rod's own bent centre line at true scale; magnified like simple theory when the bend is drawn larger.
     const rodCentre = k => (k === 1 ? a => ({ x: rodAt('Rx', a), y: rodAt('Ry', a), th: rodAt('phi', a) })
       : a => ({ x: a, y: rodAt('Ry', a) * k, th: Math.atan(Math.tan(rodAt('phi', a)) * k) }));
-    // Levels 6-7 show both shapes: the chosen model solid, the other see-through, so the
-    // deflection difference between them shows in the 3D view.
+    // Lessons 4–7 use the same convention: solid rod, shaded simple-theory beam.
     const dual = lv >= 6 && !!res.rod;
     const solidRod = isRod(lv) || (dual && primaryModel() === 'rod');
     const rod = solidRod && s === 1;   // loads stay perpendicular to the bent rod
@@ -634,7 +614,7 @@
     const second = isRod(lv) || dual;
     bend.linBeam.visible = bend.linEdges.visible = second && bent();
     if (second) {
-      // The see-through beam: simple theory, or the rod model when simple theory is the solid one.
+      // The shaded comparison follows simple theory when a rod result is available.
       const otherRod = dual && !solidRod;
       deform(bend.linGeo, bend.base, otherRod ? rodCentre(s) : linCentre(isRod(lv) ? 1 : s));
       bend.linEdges.geometry.dispose();
@@ -777,6 +757,18 @@
     bend.tagStraight.pos.set(L * 0.2, (tipDown ? 1 : -1) * (sec.h / 2 + vs * 0.03) - (tipDown ? 0 : vs * 0.05), 0);
 
     updateCut();
+    bend.shearDirections.forEach((arrows, modelIndex) => arrows.forEach((arrow, i) => {
+      const a = (i + 0.5) * L / arrows.length;
+      const v = modelIndex ? (res.rod ? rodAt('shear', a) : 0) : linAt('shear', a);
+      arrow.visible = isRod(lv) && state.shearDir && Math.abs(v) > 1e-9;
+      if (!arrow.visible) return;
+      const c = modelIndex ? rodCentre(1)(a) : linCentre(1)(a);
+      const len = vs * 0.11, direction = Math.sign(v), angle = modelIndex ? c.th : 0;
+      // Tail anchored at the beam surface; positive shear acts on the free-end side.
+      const tip = new THREE.Vector3(c.x - Math.sin(angle) * direction * len,
+        c.y + Math.cos(angle) * direction * len, sec.w / 2 + vs * 0.015);
+      arrow.userData.set(len, v < 0, tip, angle);
+    }));
     // The length dimension means nothing when looking along the beam, and sits under the cut in Level 3.
     bend.tagL.visible = bend.dimLine.visible = state.view !== 'side' && lv < 3;
     if (lv === 7) paintStress();
@@ -785,7 +777,7 @@
     const badge = $('#scaleBadge');
     badge.className = 'badge lpos' + (magnified ? ' magnified' : '');
     badge.textContent = magnified ? `Bend drawn ×${s.toLocaleString()} larger than real` : 'True scale: this is the real bend';
-    badge.title = magnified ? `The real bend is ${s.toLocaleString()} times smaller. Tick "Draw the bend at true scale" below to see it.` : '';
+    badge.title = magnified && lv <= 3 ? `The real bend is ${s.toLocaleString()} times smaller. Tick "True scale" below to see it.` : '';
     $('.note').textContent = `${VIEWS[state.view].label} view · ${state.units} units (${unitLabel('length')}, ${unitLabel('force')}, ${unitLabel('E')}) · Floor grid squares: ${numL(vs / 10)} ${unitLabel('length')}`;
     $('#matOut').textContent = `${materialInfo(good.material).label}, E = ${gpa(res.E)}`;
 
@@ -835,7 +827,7 @@
   }
   function paintStress() {
     if (!res.field || !bend.geo.attributes.color) return;
-    // The 3D beam is painted with the chosen model (simple theory when comparing both).
+    // Stress colors follow the solid rod; use simple theory if its solver is unavailable.
     const mdl = primaryModel(), field = fieldOf(mdl);
     const kind = stressKind(), max = fieldMax(kind), off = res.stress.cy_off;
     const col = bend.geo.attributes.color, base = bend.base;
@@ -1125,7 +1117,8 @@
       label = `Stress at selected point · ${MODEL_NAMES[mdl]}`;
       value = `σ₁ = ${numS(m.sigma1 / 1e6)} ${unitLabel('stress')}`;
       sub = `σ₂ = ${numS(m.sigma2 / 1e6)} ${unitLabel('stress')} · τmax = ${numS(m.tau_max / 1e6)} ${unitLabel('stress')}`;
-      if (res.mohr_rod) sub += ` · Rod model: σ₁ = ${numS(res.mohr_rod.sigma1 / 1e6)} ${unitLabel('stress')}`;
+      const other = mdl === 'rod' ? 'lin' : 'rod', comparison = mohrOf(other);
+      if (comparison) sub += ` · ${MODEL_NAMES[other]}: σ₁ = ${numS(comparison.sigma1 / 1e6)} ${unitLabel('stress')}`;
     } else if (lv === 7 && res.field) {
       const mdl = primaryModel(), kind = stressKind(), g = fieldOf(mdl)[kind];
       let best = { v: 0, i: 0, j: 0 };
@@ -1133,14 +1126,15 @@
       g.forEach((row, i) => row.forEach((v, j) => {
         if (Math.abs(v) > Math.abs(best.v) * 1.001 || (v > 0 && Math.abs(v) >= Math.abs(best.v) * 0.999)) best = { v, i, j };
       }));
-      const y = res.field.ys[best.j], where = y > 0.001 * res.L ? 'top' : y < -0.001 * res.L ? 'bottom' : 'middle';
+      const field = fieldOf(mdl), y = field.ys[best.j], where = y > 0.001 * res.L ? 'top' : y < -0.001 * res.L ? 'bottom' : 'middle';
       label = `Largest ${STRESS_KINDS[kind].name.toLowerCase()} · ${MODEL_NAMES[mdl]}`;
       value = `${numS(Math.abs(best.v) / 1e6)} ${unitLabel('stress')}`;
-      sub = `at x = ${numL(res.field.xs[best.i])} ${unitLabel('length')}, ${where} of the section`
+      sub = `at ${mdl === 'rod' ? 's' : 'x'} = ${numL(field.xs[best.i])} ${unitLabel('length')}, ${where} of the section`
         + (kind === 'sigma' ? ` (${best.v > 0 ? 'tension' : 'compression'})` : '');
-      if (res.field_rod) {
-        const peak = Math.max(...res.field_rod[kind].map(r => Math.max(...r.map(Math.abs))));
-        sub += ` · Rod model: ${numS(peak / 1e6)} ${unitLabel('stress')}`;
+      const other = mdl === 'rod' ? 'lin' : 'rod', comparison = fieldOf(other);
+      if (comparison) {
+        const peak = Math.max(...comparison[kind].map(r => Math.max(...r.map(Math.abs))));
+        sub += ` · ${MODEL_NAMES[other]}: ${numS(peak / 1e6)} ${unitLabel('stress')}`;
       }
     } else if (isRod(lv)) {
       const rodMm = res.rod.Ry.at(-1) * 1000;
@@ -1177,6 +1171,7 @@
   }
 
   function updateReadouts() {
+    if (!res || res.level !== state.level) return;
     const lv = res.level;
     updateResultCard();
     if (lv === 6) drawMohrPanels(); else if (lv === 7) drawStressMap();
@@ -1403,7 +1398,7 @@
   // Level 4: rod model (solid line) against simple theory (dashed line) on three plots.
   const cmpState = { hover: null };
   function updateRodPeaks() {
-    const key = state.tab[state.level] || 'shape';
+    const key = state.tab[res.level] || 'shape';
     const symbol = {shape: 'δ', M: 'M', V: 'V', N: 'N'}[key];
     const format = key === 'shape' ? value => quantityText(value, 'deflection') : key === 'M' ? kNm : kN;
     $('#rodOut').innerHTML = [['rod', 'Rod model', 's'], ['linear', 'Simple theory', 'x']].map(([model, name, coordinate]) => {
@@ -1433,8 +1428,6 @@
     drawCompare($('#rsfdSvg'), {
       series: [{ pts: pair(lin.x, lin.shear), color: linC, dash: true }, { pts: pair(rod.s, rod.shear), color: rodC }],
       max: res.ref.V, sign, unit: 'N',
-      // Arrows for the direction of the shear force: vertical in simple theory, across the bent rod in the rod model.
-      arrows: state.shearDir ? { lin: { xs: lin.x, v: lin.shear }, rod: { xs: rod.s, v: rod.shear, phi: rod.phi } } : null,
       at: p => [{ x: p, y: linAt('shear', p) }, { x: p, y: rodAt('shear', p) }],
       text: p => [`simple: ${kN(linAt('shear', p))}`, `rod: ${kN(rodAt('shear', p))}`], unitEl: '#rsfdUnit', sym: 'V',
     });
@@ -1447,7 +1440,7 @@
       });
     }
   }
-  function drawCompare(svgEl, { series, max, sign, unit, xMin = 0, xLabel, yTitle, arrows, at, text, unitEl, sym }) {
+  function drawCompare(svgEl, { series, max, sign, unit, xMin = 0, xLabel, yTitle, at, text, unitEl, sym }) {
     const w = Math.max(svgEl.clientWidth, 220), h = Math.max(svgEl.clientHeight, 90);
     svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
     const L = res.L, top = axisTop(max || 1), x0 = xMin, x1 = L;
@@ -1475,7 +1468,6 @@
       ${chartFrame({ w, h, xTicks: xs, yTicks: ticks, sx, sy, fy: v => num(v / k),
         xTitle: xLabel || 'Position along the beam, s (m)', yTitle: title })}
       <g clip-path="url(#clip-${svgEl.id})">
-        ${arrows ? shearArrows(svgEl.id, arrows, sx, sy, series) : ''}
         ${series.map(s => `<path d="${path(s.pts)}" fill="none" stroke="${s.color}" stroke-width="2.5"
             stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="7 5"' : ''}/>`).join('')}
       </g>
@@ -1490,9 +1482,9 @@
   // ---------------------------------------------------------------------------
   const MPA = 1e6;
   const MODEL_NAMES = { lin: 'Simple theory', rod: 'Rod model' };
-  // Stress plots always compare both theories; the solid 3D beam follows simple theory.
+  // Both plots remain visible; the solid 3D beam and its readouts follow the rod.
   const shownModels = () => ['lin', 'rod'];
-  const primaryModel = () => 'lin';
+  const primaryModel = () => res?.rod ? 'rod' : 'lin';
   const mohrOf = mdl => (mdl === 'rod' ? res.mohr_rod : res.mohr);
   const fieldOf = mdl => (mdl === 'rod' ? res.field_rod : res.field);
   const viewSvg = (prefix, mdl) => $(`#${prefix}${mdl === 'rod' ? 'Rod' : ''}Svg`);
@@ -1525,10 +1517,12 @@
   function drawMohrControls() {
     $('#ySlider').value = state.ypt;
     $('#thSlider').value = state.theta;
+    $('#thetaValue').textContent = `${state.theta}°`;
     $('#thSlider').setAttribute('aria-valuetext', `${state.theta} degrees`);
     if (!res || !res.stress) return;
     const y = state.ypt * (state.ypt >= 0 ? res.stress.c_top : res.stress.c_bot);
     $('#ySlider').setAttribute('aria-valuetext', quantityText(y, 'deflection'));
+    $('#heightValue').textContent = quantityText(y, 'deflection');
     $('#cutX').textContent = `x = ${quantityText(state.cut * res.L, 'length')}`;
     cutSlider.setAttribute('aria-valuetext', quantityText(state.cut * res.L, 'length'));
   }
@@ -1792,28 +1786,6 @@
     svg.addEventListener('pointerleave', () => { $('#mapTip').style.display = 'none'; });
   });
 
-  // Shear force direction along the beam: from the zero line to the curve at a few points.
-  // Simple theory's arrows are vertical; the rod model's act across the bent rod, so they tilt with it.
-  function shearArrows(id, arrows, sx, sy, series) {
-    const n = 9, out = [], L = res.L;
-    for (let i = 0; i < n; i++) {
-      const s = ((i + 0.5) / n) * L;
-      const vl = sample(arrows.lin.xs, arrows.lin.v, s);
-      const vr = sample(arrows.rod.xs, arrows.rod.v, s), phi = sample(arrows.rod.xs, arrows.rod.phi, s);
-      const x = sx(s), y0 = sy(0);
-      const lenL = Math.abs(sy(vl) - y0), lenR = Math.abs(sy(vr) - y0);
-      if (lenL > 10) {   // simple theory: straight up or down
-        out.push(`<line x1="${x}" y1="${y0}" x2="${x}" y2="${sy(vl)}" stroke="${series[0].color}" stroke-width="2"
-          stroke-opacity=".85" marker-end="url(#ah-${id}-0)"/>`);
-      }
-      if (lenR > 10) {   // rod model: across the rod (screen y points down, so flip the vertical part)
-        const dir = Math.sign(vr), dx = -Math.sin(phi) * dir * lenR, dy = -Math.cos(phi) * dir * lenR;
-        out.push(`<line x1="${x}" y1="${y0}" x2="${x + dx}" y2="${y0 + dy}" stroke="${series[1].color}" stroke-width="2.5"
-          marker-end="url(#ah-${id}-1)"/>`);
-      }
-    }
-    return out.join('');
-  }
   function showCompareHover(p) {
     const card = $('#rodCard').getBoundingClientRect(), tip = $('#rodTip'), lines = [];
     ['#rdefSvg', '#rbmdSvg', '#rsfdSvg', '#raxSvg'].forEach(sel => {
@@ -2319,7 +2291,7 @@
   // --- Progress rail: ✓ for finished levels, the current one named
   function updateRail() {
     const done = completedLevels();
-    document.querySelectorAll('.rail button.chip').forEach(c => {
+    document.querySelectorAll('.rail button[data-level]').forEach(c => {
       const n = +c.dataset.level, active = n === state.level;
       const locked = !canVisitLevel(n);
       c.disabled = locked;
@@ -2340,7 +2312,7 @@
     basic: [['plot', 'Deflection', '#plotCard'], ['section', 'Cross-section', '#secCard']],
     3: [['V', 'Shear force', '#pSfd'], ['M', 'Bending moment', '#pBmd'], ['d', 'Deflection', '#pDef']],
     rod: [['shape', 'Bent shape', '#pShape'], ['M', 'Moment', '#pRbmd'], ['V', 'Shear', '#pRsfd'], ['N', 'Axial', '#pRax']],
-    6: [['mohr', 'Mohr\'s circle', '#pMohr'], ['elem', 'Stress element', '#pElem'], ['depth', 'Through the depth', '#pDepth']],
+    6: [['mohr', 'Mohr\'s circle', '#pMohr'], ['elem', 'Stress element', '#pElem'], ['depth', 'Along section height', '#pDepth']],
     7: [['sigma', 'Normal σ', '#pMap'], ['tau', 'Shear τ', '#pMap'], ['vm', 'von Mises', '#pMap']],
   };
   const PANELS = ['#secCard', '#plotCard', '#pSfd', '#pBmd', '#pDef', '#pShape', '#pRbmd', '#pRsfd', '#pRax', '#pMohr', '#pElem', '#pDepth', '#pMap'];
@@ -2359,7 +2331,7 @@
     $('#plotTabs').innerHTML = tabs.map(([id, label]) =>
       `<button role="tab" data-tab="${id}" aria-selected="${id === cur}" tabindex="${id === cur ? 0 : -1}" class="${id === cur ? 'active' : ''}">${label}</button>`).join('');
     const shown = tabs.find(t => t[0] === cur)[2];
-    PANELS.forEach(sel => $(sel).classList.toggle('tab-hidden', tabs.some(t => t[2] === sel) && sel !== shown));
+    PANELS.forEach(sel => $(sel).classList.toggle('tab-hidden', sel !== shown));
   }
   function pickTab(id) {
     state.tab[state.level] = id;
@@ -2432,8 +2404,37 @@
   $('#promoBtn').addEventListener('click', () => setTasksOpen(true));
   $('#tasksClose').addEventListener('click', () => setTasksOpen(false));
 
+  const reportWorkspace = BeamReportUI.mount({
+    $, build: (data, context) => BeamReport.build(data, context),
+    snapshot() {
+      if (!good || net.busy) throw new Error('Wait for the current calculation to finish.');
+      const currentRequest = requestBody();
+      const physicalInputs = ({cut, ypt, theta, ...physical}) => JSON.stringify(physical);
+      if (physicalInputs(currentRequest) !== physicalInputs(good)) {
+        throw new Error('Correct the current inputs before generating a report.');
+      }
+      const request = structuredClone(currentRequest);
+      render();
+      return {
+        dimensionMarks: sectionDimensions(request.section, request.dims),
+        request, embedded: true, viewImage: renderer.domElement.toDataURL('image/png'),
+        viewLabel: VIEWS[state.view].label, drawScale: drawScale(),
+        units: structuredClone(units()), unitSystem: state.units,
+        material: materialInfo(request.material).label, section: sectionInfo(request.section).label,
+        created: new Date().toLocaleString(),
+      };
+    },
+    async generate(request) {
+      const reply = await BeamWorker.request('report', request);
+      if (!reply.ok) throw new Error(reply.error);
+      return reply.data;
+    },
+  });
+  function closeReportWorkspace() { reportWorkspace.close(); }
+
   function setLevel(n) {
     if (!canVisitLevel(n)) return false;
+    closeReportWorkspace();
     state.level = n;
     if (inChallenge()) {
       state.tasksOpen = progress.tasksOpen = true;
@@ -2458,7 +2459,7 @@
   // --- Welcome screen and a three-step tour of the page
   const TOUR = [
     { sel: '.rail', title: 'Levels',
-      text: 'The tool opens up in six levels, from a first look at a beam to big bends. Click a number to jump to that level.' },
+      text: 'The tool opens up in eight learning levels, from a first look at a beam to big bends. Click a number to jump to that level.' },
     { sel: '#levelIntro', title: 'What this level is about',
       text: 'A one-line goal for the level you are in. It changes when you move to another level.' },
     { sel: '#setup', title: 'Your beam',
@@ -2468,7 +2469,7 @@
     { sel: '#viewbar', title: 'View buttons',
       text: 'Look from a corner (Isometric), from the front, from the top, or along the beam (Side).' },
     { sel: '#scaleBadge', title: 'How big is the bend?',
-      text: 'Real bends are tiny, so they are drawn magnified. This badge says by how much. Tick "Real size" to see the true bend.' },
+      text: 'Real bends are tiny, so they are drawn magnified. This badge says by how much. In Levels 1–3, tick "True scale" to see the true bend.' },
     { sel: '#loadbar', title: 'Load controls',
       text: 'Sliders and number boxes for this level\'s loads. Level 0 has none yet: the force slider appears in Level 1.' },
     { sel: '#resultCard', title: 'The key number',
@@ -2907,7 +2908,7 @@
     convertHints(box);
   }
 
-  // Slider ranges come from the worker: fixed for Levels 1-3, beam-dependent for Level 4.
+  // Shared lessons 5–7 use identical ranges for the selected load size.
   function syncLoadControls() {
     const lv = res.level;
     Object.entries(LOAD_INPUTS).forEach(([key, [slider, input]]) => {
@@ -2916,13 +2917,13 @@
       const step = fracLoads(lv) ? lim / 200 : 10;
       const q = loadQuantity(key);
       for (const el of [slider, input]) { el.min = -shown(lim, q); el.max = shown(lim, q); el.step = shown(step, q); }
-      const v = shown(fracLoads(lv) ? state.frac[lv][key] * lim : state[key], q);
+      const v = shown(fracLoads(lv) ? state.frac[loadLevel(lv)][key] * lim : state[key], q);
       slider.value = v;
       if (document.activeElement !== input) input.value = v;
     });
   }
 
-  // Loads: Levels 1-3 keep newtons; Level 4 keeps a fraction of its limits.
+  // Everyday loads keep physical values; large loads keep fractions of common limits.
   function setLoad(kind, value, from) {
     const q = loadQuantity(kind);
     if (from) value *= factor(q);
@@ -2937,12 +2938,12 @@
       return;
     }
     input.parentElement.classList.remove('invalid');
-    if (fracLoads(state.level)) state.frac[state.level][kind] = value / lim;
+    if (fracLoads(state.level)) state.frac[loadLevel(state.level)][kind] = value / lim;
     else state[kind] = value;
     if (from !== slider) slider.value = shown(value, q);
     if (from !== input) input.value = shown(value, q);
     recordTaskAction(kind);
-    recordTaskAction(`load:${state.loadType[state.level]}`);
+    recordTaskAction(`load:${state.loadType[loadLevel(state.level)]}`);
     if (!from) recordTaskAction(`drag:${kind}`);
     if (Math.abs(value) <= lim * 0.05) recordTaskAction('load:zero');
     if (value > 0) recordTaskAction('load:positive');
@@ -2960,7 +2961,7 @@
 
   loadSelect.addEventListener('change', () => {
     remember();
-    state.loadType[state.level] = loadSelect.value;
+    state.loadType[loadLevel(state.level)] = loadSelect.value;
     recordTaskAction(`load:${loadSelect.value}`);
     document.body.dataset.load = loadSelect.value;
     analyze();
@@ -2990,8 +2991,8 @@
     const opts = LOAD_OPTIONS[lv];
     if (!opts) return;
     loadSelect.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
-    if (!opts.some(([v]) => v === state.loadType[lv])) state.loadType[lv] = 'point';
-    loadSelect.value = document.body.dataset.load = state.loadType[lv];
+    if (!opts.some(([v]) => v === state.loadType[loadLevel(lv)])) state.loadType[loadLevel(lv)] = 'point';
+    loadSelect.value = document.body.dataset.load = state.loadType[loadLevel(lv)];
   }
   function setCut(frac) {
     if (state.level === 6) remember();
@@ -3010,14 +3011,14 @@
     drawMohrControls();
     analyze();
   }
-  // Levels 6-7: everyday loads or large bends.
+  // Lessons 5–7 share the Everyday / Large bends setting.
   function setBig(on) {
     state.big = on;
     document.querySelectorAll('#bigPick [data-big]').forEach(b => {
       b.classList.toggle('active', (b.dataset.big === '1') === on);
       b.setAttribute('aria-pressed', String((b.dataset.big === '1') === on));
     });
-    if (CONFIG && (state.level === 6 || state.level === 7)) analyze();
+    if (CONFIG && loadLevel(state.level) === 5) analyze();
   }
   $('#bigPick').addEventListener('click', e => {
     const b = e.target.closest('[data-big]');
@@ -3032,7 +3033,7 @@
   $('#shearDirToggle').addEventListener('change', e => {
     state.shearDir = e.target.checked;
     $('#shearDirNote').hidden = !state.shearDir;
-    if (res && isRod(res.level)) drawRodCompare();
+    if (res && isRod(res.level)) updateBend();
   });
 
   lenSlider.addEventListener('input', () => {
@@ -3203,7 +3204,8 @@
       frac: DEFAULT_FRAC(), loadType: DEFAULT_LOADTYPE(), cut: 0.5, trueScale: false, zoom: 1, showText: true,
       advanced: false, iExpr: '', wExpr: '', iUnit: 'MKS', wUnit: 'MKS', manualI: null,
     });
-    setBig(false);
+    state.tab = {};
+    setBig(true);
     syncInputs();
     setWarning('');
     if (run) analyze();
@@ -3214,7 +3216,7 @@
     card.classList.toggle('closed');
     $('#learnToggle').textContent = card.classList.contains('closed') ? 'show' : 'hide';
   });
-  document.querySelectorAll('button.chip').forEach(c => c.addEventListener('click', () => setLevel(+c.dataset.level)));
+  document.querySelectorAll('button.chip[data-level]').forEach(c => c.addEventListener('click', () => setLevel(+c.dataset.level)));
   $('#learn').addEventListener('click', e => {
     const go = e.target.closest('[data-go]');
     if (go) setLevel(+go.dataset.go);

@@ -98,7 +98,7 @@ assert.equal(node('#right').classes.has('documentation-open'), true);
 Object.assign(context, {
   document: {body: {dataset: {}}}, history: {replaceState() {}},
   LEVELS: Array.from({length: 8}, (_, i) => ({name: `Level ${i}`, goal: 'Goal', tasks: [{}]})),
-  LEARN: {}, isRod: () => false, fillLoadOptions() {}, applyMode() {}, renderTabs() {}, markNew() {},
+  closeReportWorkspace() {}, LEARN: {}, isRod: () => false, fillLoadOptions() {}, applyMode() {}, renderTabs() {}, markNew() {},
   analyze() { analyses += 1; },
   inChallenge: () => context.progress.mode === 'challenge',
   completedLevels: () => context.progress.challenge.done,

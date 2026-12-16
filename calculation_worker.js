@@ -7,6 +7,7 @@ self.onmessage = ({data: message}) => {
     let data;
     if(type==='config')data=BeamModel.config();
     else if(type==='analyze')data=BeamModel.analyze(request);
+    else if(type==='report')data=BeamModel.report(request);
     else throw new Error('Unknown calculation request.');
     self.postMessage({id,ok:true,data});
   } catch(error) {

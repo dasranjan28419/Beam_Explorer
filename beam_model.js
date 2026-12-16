@@ -134,8 +134,8 @@ function analyze(req){
  let I=section.I;
  if(!advanced&&req.I_override!=null){I=num(req.I_override,'Second moment of area I');if(I<=0)throw new Error('Second moment of area I must be a positive number.');}
  const inertia=advanced?spatialInput(req,'i_expr',I,'I(x)',L,'inertia',true):null;
- if(advanced)I=inertia(0);const EI=E*I,big=level>=6&&!!req.big,limits=loadLimits(big?5:level,EI,L),use=loadsInUse(level,type);
- const fraction=level===4||level===5||big;
+ if(advanced)I=inertia(0);const EI=E*I,big=level>=5&&!!(req.big??(level===5)),limits=loadLimits(big?5:level===5?6:level,EI,L),use=loadsInUse(level,type);
+ const fraction=level===4||big;
  const get=(k,raw,frac,label)=>!use[k]?0:fraction?num(req[frac]??0,label,-1,1)*limits[k]:limits[k]?num(req[raw]??0,label,-limits[k],limits[k]):0;
  const P=get('P','P','p_frac','Force'),M0=get('M','M0','m_frac','End moment'),F=get('F','F','f_frac','Axial force');
  let w=get('w','w','w_frac','Load per metre'),activeWeight=null,lin,probeX,probeW,totalW;
@@ -172,6 +172,28 @@ function analyze(req){
  if(level===7){out.field=stressField(lin,prof,inertia);if(rod)out.field_rod=stressField({...rod,x:rod.s},prof,inertia);}
  return out;
 }
-const api={config:()=>structuredClone(CONFIG),analyze,sectionProperties,linearResponse,spatialLinearResponse,rodResponse,sectionProfile,mohrState};
+// Report calculations retain the original lesson's physical loads and limits.
+// Add stress views to that snapshot rather than converting it into another lesson.
+function report(req){
+ const out=analyze(req),prof={...sectionProfile(req.section,req.dims),I:out.section.I};
+ const inertia=out.advanced?spatialInput(req,'i_expr',out.section.I,'I(x)',out.L,'inertia',true):null;
+ if(!out.rod){
+  try{
+   const weight=out.advanced&&out.use_w?spatialInput(req,'w_expr',out.w,'w(x)',out.L,'dist_load'):null;
+   out.rod=roundedObject(rodResponse(out.L,out.E,out.section.I,out.P,out.w,out.M0,out.F,inertia,weight));
+  }catch(error){out.rod_error=error.message;}
+ }
+ const x=num(req.cut??.5,'Point position',0,1)*out.L,yf=num(req.ypt??1,'Point height',-1,1);
+ const y=yf*(yf>=0?prof.c_top:prof.c_bot),theta=num(req.theta??0,'Element angle',-90,90);
+ out.mohr=pointStress(out.linear,prof,x,y,theta,inertia);
+ out.field=stressField(out.linear,prof,inertia);
+ if(out.rod){
+  const rod={...out.rod,x:out.rod.s};
+  out.mohr_rod=pointStress(rod,prof,x,y,theta,inertia);
+  out.field_rod=stressField(rod,prof,inertia);
+ }
+ return out;
+}
+const api={config:()=>structuredClone(CONFIG),analyze,report,sectionProperties,linearResponse,spatialLinearResponse,rodResponse,sectionProfile,mohrState};
 if(node)module.exports=api;else root.BeamModel=api;
 })(globalThis);

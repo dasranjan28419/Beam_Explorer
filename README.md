@@ -9,10 +9,15 @@ No calculation server, Python runtime, or installation is needed to use the site
 
 ## Explore the app
 
-- Eight lessons, from meeting the beam to stress contours.
+- Eight learning lessons, from meeting the beam to stress contours, plus lesson 8
+  for printable reports with Save as PDF.
 - Explore mode with open access, and Challenge mode with tasks that unlock levels.
 - Linear beam and nonlinear rod results, including shear, moment, axial force,
   deflection, Mohr's circles, and normal, shear, and von Mises stress maps.
+- Sections 5–7 share load type, load size and all four load values, so comparisons
+  use identical physical loading. Everyday and Large bends are available in each.
+- Sections 4–7 show the rod as solid and simple theory as shaded at true scale.
+  Section 7 colors the solid rod using the rod stress results.
 - Nine cross-sections, editable dimensions, annotated section drawings, and legends.
 - Calculated or custom second moment of area.
 - Advanced expressions for spatially varying inertia `I(x)` and loading `w(x)`.
@@ -79,6 +84,11 @@ Run the standalone JavaScript checks with Node.js:
 ```sh
 node test_calculations.js
 node test_worker_client.js
+node test_report.js
+node test_report_ui.js
+node test_navigation_controls.js
+node test_shared_loads.js
+node test_visualizer_models.js
 node test_inertia_controls.js
 node test_section_dimensions.js
 node test_learning_progress.js
@@ -87,14 +97,16 @@ node test_plot_layout.js
 ```
 
 The original Python comparison harness stays in the parent development project
-and is excluded from this standalone repository. Live browser rendering has not
-been automated; calculation, worker transport, and UI behavior checks are included.
+and is excluded from this standalone repository. Node checks cover calculations, worker transport and UI behavior. The report
+overlay has also been checked in Chrome, including preview loading, Close/Escape,
+the report print target and PDF generation.
 
 ## Source layout
 
 | File | Purpose |
 | --- | --- |
 | `index.html`, `app.js` | Interface, visualization, lessons, controls, and documentation |
+| `report.js`, `report_ui.js` | Printable report and modal preview with loading indicator |
 | `worker_client.js` | Promise bridge and worker recovery |
 | `calculation_worker.js` | Worker request handling |
 | `beam_model.js` | Beam, rod, geometry, and stress calculations |
@@ -120,3 +132,21 @@ git push origin main
 
 GitHub Pages rebuilds the site from the `main` branch root. Check the repository's
 Pages settings for deployment status and the published address.
+
+## Printable reports
+
+Open **8 · Create report** to show a full-window report overlay, then choose
+**Generate report**. The app stays visible behind a faded backdrop. An activity
+bar and elapsed time remain visible while the report is calculated and rendered.
+The report begins with the current beam view beside a dimensioned drawing of the
+chosen cross-section. The preview contains the active lesson's beam and physical loads, units, section
+dimensions, spatial expressions when enabled, result tables and sequential plots
+for both theories. Mohr circles, stress elements, section-height plots and each
+stress contour appear as matching pairs, with shared Mohr axes and contour color
+scales. Each plot lists its maximum and position, including the signed value at
+maximum magnitude. Detailed tables follow all plots at the end. Extrema refer to
+the calculation samples, with analytical stress limits for Mohr circles.
+Once ready, choose **Print / Save as PDF** at the top right.
+If the rod solver cannot converge, the report records its message and includes
+the simple theory results. Closing the overlay preserves the analysis, loads,
+lesson and selected plots. Escape also closes the overlay.

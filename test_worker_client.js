@@ -39,7 +39,17 @@ async function main(){
  jobs[0].resolve({ok:true,data:{}});await new Promise(resolve=>setImmediate(resolve));
  assert.equal(jobs.length,2);assert.equal(jobs[1].req.L,3);
  jobs[1].resolve({ok:false,error:'Invalid I(x)'});await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(drawn,[1]);assert.deepEqual(warnings,['Invalid I(x)']);
+ assert.deepEqual(drawn,[]);assert.deepEqual(warnings,['Invalid I(x)']);
+ ui.length=4;ui.analyze();jobs[2].resolve({ok:true,data:{}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(drawn,[4]);
+ // Superseded errors must not revert newer controls.
+ ui.length=5;ui.analyze();ui.length=6;ui.analyze();
+ jobs[3].resolve({ok:false,error:'Stale invalid length'});
+ await new Promise(resolve=>setImmediate(resolve));
+ jobs[4].resolve({ok:true,data:{}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(drawn,[4,6]);assert.deepEqual(warnings,['Invalid I(x)']);
  assert.ok(!source.includes('fetch('));assert.ok(source.includes("BeamWorker.request('config')"));
  const html=read('index.html');assert.ok(html.indexOf('worker_client.js')<html.indexOf('src="app.js"'));
  console.log('Worker bridge checks passed: correlated replies, input errors, crash recovery, malformed messages, coalesced sliders, and browser-only transport.');
